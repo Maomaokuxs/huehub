@@ -390,13 +390,16 @@ pub fn load_palette(
             },
         };
         match attempt {
-            Ok(p) => {
+            Ok(mut p) => {
                 if cand != engine {
                     eprintln!(
                         "huehub: {} failed, fell back to {}",
                         engine.name(),
                         cand.name()
                     );
+                }
+                if cand != Engine::Static {
+                    p.boost_saturation();
                 }
                 return Ok((p, cand));
             }

@@ -151,4 +151,22 @@ impl Rgb {
         };
         Rgb::new(ch(h + 1.0 / 3.0), ch(h), ch(h - 1.0 / 3.0))
     }
+
+    /// Boost a muted color toward a vivid target saturation, keeping hue
+    /// and lightness. wallust/hellwal dark palettes come out muted — the
+    /// mid-tone accents land around 6-15% saturation, which reads as a
+    /// gray fog over the theme, while the wallpaper itself is ~32%.
+    /// Colors below `SAT_FLOOR` are true grays (no real hue) and are
+    /// left alone; colors already at/above `SAT_TARGET` are left alone.
+    pub fn boost_saturation(self) -> Rgb {
+        const SAT_FLOOR: f64 = 0.05;
+        const SAT_TARGET: f64 = 0.35;
+        const SAT_PULL: f64 = 0.7;
+        let (h, l, sat) = self.to_hls();
+        if sat < SAT_FLOOR || sat >= SAT_TARGET {
+            return self;
+        }
+        let ns = sat + (SAT_TARGET - sat) * SAT_PULL;
+        Rgb::from_hls(h, l, ns.clamp(0.0, 1.0))
+    }
 }

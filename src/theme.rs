@@ -28,6 +28,27 @@ pub struct Palette {
     pub colors_hex: [String; 16],
 }
 
+impl Palette {
+    /// Boost the saturation of a dynamically extracted palette (wallust /
+    /// hellwal). The hex strings are refreshed to the boosted values
+    /// (lowercase: these are computed colors now), so `hex_for` keeps
+    /// working — a boosted color no longer equals its raw backend string.
+    /// Static (hand-drawn) palettes are NOT boosted: the user chose those
+    /// colors deliberately. Called from `backends::load_palette`.
+    pub fn boost_saturation(&mut self) {
+        self.background = self.background.boost_saturation();
+        self.background_hex = self.background.to_hex();
+        self.foreground = self.foreground.boost_saturation();
+        self.foreground_hex = self.foreground.to_hex();
+        self.cursor = self.cursor.boost_saturation();
+        self.cursor_hex = self.cursor.to_hex();
+        for i in 0..16 {
+            self.colors[i] = self.colors[i].boost_saturation();
+            self.colors_hex[i] = self.colors[i].to_hex();
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ThemeColors {
     pub bg: Rgb,
@@ -84,6 +105,11 @@ pub fn derive_day(p: &Palette, avg: Rgb) -> ThemeColors {
     let accent = p.colors[5];
     let muted = accent.mix(bg, 0.5);
     let (accent, muted) = contrast_guard(bg, fg, accent, muted, false);
+    // The guard mixes toward fg/bg for contrast, which washes the
+    // vividness out; restore it (lightness preserved, so the contrast
+    // the guard ensured stays roughly the same).
+    let accent = accent.boost_saturation();
+    let muted = muted.boost_saturation();
     ThemeColors {
         bg,
         fg,
@@ -111,6 +137,11 @@ pub fn derive_night(p: &Palette) -> ThemeColors {
     let accent = p.colors[4];
     let muted = p.colors[8];
     let (accent, muted) = contrast_guard(bg, fg, accent, muted, true);
+    // The guard mixes toward fg/bg for contrast, which washes the
+    // vividness out; restore it (lightness preserved, so the contrast
+    // the guard ensured stays roughly the same).
+    let accent = accent.boost_saturation();
+    let muted = muted.boost_saturation();
     ThemeColors {
         bg,
         fg,
