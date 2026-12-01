@@ -1,3 +1,4 @@
+mod apps;
 mod backends;
 mod color;
 mod distribute;
@@ -61,6 +62,10 @@ enum Command {
         /// for theme-sync.sh; nothing else is printed
         #[arg(long)]
         json: bool,
+        /// Print the derived theme colors as JSON
+        /// {"bg","fg","accent","muted"} (theme-sync.sh --preview)
+        #[arg(long)]
+        theme_json: bool,
     },
     /// Generate the schemes and apply the requested one
     Apply {
@@ -88,13 +93,14 @@ fn main() -> Result<()> {
             source,
             mode,
             json,
+            theme_json,
         } => {
             let engine = resolve_source_engine(&source)?;
             validate(engine, &source)?;
             if json {
                 cmd_palette_json(&source, engine, mode.light)
             } else {
-                cmd_palette(&source, engine, mode.light)
+                cmd_palette(&source, engine, mode.light, theme_json)
             }
         }
         Command::Apply {
@@ -172,7 +178,7 @@ fn print_palette(source: &Path, pal: &theme::Palette, avg: Rgb, light: bool) -> 
     Ok(tc)
 }
 
-fn cmd_palette(source: &Source, engine: Engine, light: bool) -> Result<()> {
+fn cmd_palette(source: &Source, engine: Engine, light: bool, theme_json: bool) -> Result<()> {
     let (pal, actual) = backends::load_palette(
         engine,
         source.wallpaper.as_deref(),
@@ -180,6 +186,21 @@ fn cmd_palette(source: &Source, engine: Engine, light: bool) -> Result<()> {
         light,
     )?;
     let avg = average_for(actual, source.wallpaper.as_deref(), &pal)?;
+    if theme_json {
+        let tc = if light {
+            theme::derive_day(&pal, avg)
+        } else {
+            theme::derive_night(&pal)
+        };
+        println!(
+            "{{\"bg\":\"{}\",\"fg\":\"{}\",\"accent\":\"{}\",\"muted\":\"{}\"}}",
+            tc.bg.to_hex(),
+            tc.fg.to_hex(),
+            tc.accent.to_hex(),
+            tc.muted.to_hex()
+        );
+        return Ok(());
+    }
     let shown = source
         .wallpaper
         .as_deref()
@@ -221,6 +242,7 @@ fn mode_palette_or_extract(
     source: &Source,
     engine: Engine,
     mode_file: Option<&Path>,
+    palette_file: Option<&Path>,
     light: bool,
 ) -> Result<(theme::Palette, Engine)> {
     if let Some(f) = mode_file {
@@ -234,12 +256,54 @@ fn mode_palette_or_extract(
             f.display()
         );
     }
-    backends::load_palette(
-        engine,
-        source.wallpaper.as_deref(),
-        source.palette.as_deref(),
-        light,
-    )
+    backends::load_palette(engine, source.wallpaper.as_deref(), palette_file, light)
+}
+
+/// Palette selection contract (quickshell color center): when the caller
+/// passes no explicit palette flags, huehub reads the selection files
+/// itself, so theme-sync.sh and the color center get the same behavior.
+/// - `~/.config/by-mgr/palette-mode` = "default": static engine with
+///   `~/.config/by-mgr/default-palette.json`.
+/// - otherwise + `~/.cache/by-mgr/selected-palette.json` present: that
+///   file overrides the requested mode (`--mode-palette`).
+/// Explicit `--palette` / `--mode-palette` / `--engine` win over the files.
+fn resolve_selection(
+    source: &Source,
+    engine: Engine,
+    mode_palette: Option<&Path>,
+) -> (Engine, Option<PathBuf>, Option<PathBuf>) {
+    if source.palette.is_some() || mode_palette.is_some() || source.engine.is_some() {
+        return (
+            engine,
+            source.palette.clone(),
+            mode_palette.map(|p| p.to_path_buf()),
+        );
+    }
+    let Some(home) = dirs::home_dir() else {
+        return (engine, None, None);
+    };
+    let mode = std::fs::read_to_string(home.join(".config/by-mgr/palette-mode"))
+        .map(|t| t.trim().to_string())
+        .unwrap_or_default();
+    if mode == "default" {
+        let def = home.join(".config/by-mgr/default-palette.json");
+        if def.is_file() {
+            return (Engine::Static, Some(def), None);
+        }
+        eprintln!(
+            "huehub: palette-mode is default but default-palette.json is missing; extracting instead"
+        );
+        return (engine, None, None);
+    }
+    let sel = home.join(".cache/by-mgr/selected-palette.json");
+    if sel.is_file() {
+        if let Ok(meta) = std::fs::metadata(&sel) {
+            if meta.len() > 0 {
+                return (engine, None, Some(sel));
+            }
+        }
+    }
+    (engine, None, None)
 }
 
 fn cmd_apply(
@@ -249,6 +313,10 @@ fn cmd_apply(
     dry_run: bool,
     mode_palette: Option<&Path>,
 ) -> Result<()> {
+    let (engine, palette_file, mode_palette_file) =
+        resolve_selection(source, engine, mode_palette);
+    let mode_palette = mode_palette_file.as_deref();
+    let source_palette = palette_file.as_deref();
     // Both schemes are always generated (light palette -> day theme,
     // dark palette -> night theme); the requested one is applied.
     //
@@ -257,24 +325,14 @@ fn cmd_apply(
     // that forced the old child-process workaround cannot happen here:
     // one CLI invocation computes exactly one palette.
     let (day_pal, day_engine) = if light {
-        mode_palette_or_extract(source, engine, mode_palette, true)?
+        mode_palette_or_extract(source, engine, mode_palette, source_palette, true)?
     } else {
-        backends::load_palette(
-            engine,
-            source.wallpaper.as_deref(),
-            source.palette.as_deref(),
-            true,
-        )?
+        backends::load_palette(engine, source.wallpaper.as_deref(), source_palette, true)?
     };
     let (night_pal, _) = if !light {
-        mode_palette_or_extract(source, engine, mode_palette, false)?
+        mode_palette_or_extract(source, engine, mode_palette, source_palette, false)?
     } else {
-        backends::load_palette(
-            engine,
-            source.wallpaper.as_deref(),
-            source.palette.as_deref(),
-            false,
-        )?
+        backends::load_palette(engine, source.wallpaper.as_deref(), source_palette, false)?
     };
     let avg = average_for(day_engine, source.wallpaper.as_deref(), &day_pal)?;
     let day = theme::derive_day(&day_pal, avg);
@@ -330,6 +388,12 @@ fn cmd_apply(
         &written.dark_path
     };
     let hash = distribute::write_scheme_hash(applied)?;
+    // App configs (theme-sync.sh sections 2-3): central palette DB +
+    // Niri/Waybar/Rofi/Cava/Mako/Neovim/Starship/Hyprlock/Kitty/Fcitx5,
+    // then hot reload. Only the requested mode is distributed.
+    let req_pal = if light { &day_pal } else { &night_pal };
+    let lock_wp = apps::lock_wallpaper(source.wallpaper.as_deref());
+    apps::distribute_apps(requested, req_pal, light, avg, &lock_wp)?;
     distribute::notify(
         "huehub",
         &format!("Applied {} (hash {})", applied.display(), hash),

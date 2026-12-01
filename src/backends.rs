@@ -78,7 +78,7 @@ pub fn resolve_engine(flag: Option<&str>) -> Result<Engine> {
 pub fn parse_palette_json(text: &str) -> Result<Palette> {
     let v: serde_json::Value =
         serde_json::from_str(text).context("palette JSON is not valid JSON")?;
-    let get = |path: &str| -> Result<Rgb> {
+    let get = |path: &str| -> Result<(Rgb, String)> {
         let mut cur = &v;
         for part in path.split('.') {
             cur = cur
@@ -88,22 +88,32 @@ pub fn parse_palette_json(text: &str) -> Result<Palette> {
         let s = cur
             .as_str()
             .with_context(|| format!("palette JSON key {path} is not a string"))?;
-        Rgb::from_hex(s)
-            .with_context(|| format!("palette JSON key {path} is not a #rrggbb color: {s}"))
+        let rgb = Rgb::from_hex(s)
+            .with_context(|| format!("palette JSON key {path} is not a #rrggbb color: {s}"))?;
+        Ok((rgb, s.to_string()))
     };
     let mut colors = [Rgb::new(0, 0, 0); 16];
-    for (i, c) in colors.iter_mut().enumerate() {
-        *c = get(&format!("colors.color{i}"))?;
+    let mut colors_hex: [String; 16] = Default::default();
+    for i in 0..16 {
+        let (rgb, hex) = get(&format!("colors.color{i}"))?;
+        colors[i] = rgb;
+        colors_hex[i] = hex;
     }
-    let cursor = match get("special.cursor") {
-        Ok(c) => c,
+    let (cursor, cursor_hex) = match get("special.cursor") {
+        Ok(v) => v,
         Err(_) => get("special.foreground")?,
     };
+    let (background, background_hex) = get("special.background")?;
+    let (foreground, foreground_hex) = get("special.foreground")?;
     Ok(Palette {
-        background: get("special.background")?,
-        foreground: get("special.foreground")?,
+        background,
+        foreground,
         cursor,
         colors,
+        background_hex,
+        foreground_hex,
+        cursor_hex,
+        colors_hex,
     })
 }
 

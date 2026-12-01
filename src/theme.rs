@@ -16,6 +16,16 @@ pub struct Palette {
     pub foreground: Rgb,
     pub cursor: Rgb,
     pub colors: [Rgb; 16],
+    /// Original hex strings as read from the palette JSON (case preserved:
+    /// wallust writes UPPERCASE, hellwal/static may differ). The app
+    /// distributors use these so generated files match theme-sync.sh byte
+    /// for byte — the script passes palette hex through unchanged, while
+    /// derived (computed) colors are lowercase (Python `%02x`).
+    pub background_hex: String,
+    pub foreground_hex: String,
+    #[allow(dead_code)]
+    pub cursor_hex: String,
+    pub colors_hex: [String; 16],
 }
 
 #[derive(Debug, Clone)]
