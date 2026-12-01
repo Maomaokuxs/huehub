@@ -49,7 +49,10 @@ pub fn load_palette(image: &Path, light: bool) -> Result<Palette> {
     };
     conf.true_th = conf.threshold.unwrap_or_default();
     let cache_path = dirs::cache_dir().context("no cache dir")?;
-    let colors = wallust::gen_colors(image, &conf, false, &cache_path, false, true, false)
+    // overwrite_cache = true, mirroring the CLI's `-w` flag that
+    // theme-sync.sh always passes: always recompute instead of trusting a
+    // possibly stale cached palette.
+    let colors = wallust::gen_colors(image, &conf, false, &cache_path, false, true, true)
         .context("wallust palette generation failed")?;
     Ok(Palette {
         background: myrgb(colors.background),
