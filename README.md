@@ -20,6 +20,14 @@ distribution logic written from scratch in Rust.
    applies the requested scheme with `plasma-apply-colorscheme`, and writes
    the SHA-1 of the applied file to `kdeglobals` as `ColorSchemeHash`.
 
+Note: `apply` generates the light and dark palettes in two separate
+child processes (itself, `palette --raw`). wallust's salience colorspace
+keeps a process-global CAM16 view (`CAM16_VIEW: OnceLock`) that is set
+from the first palette generation in a process and silently ignored
+afterwards; Light16 and Dark16 need different views, so generating both
+in one process poisons the second palette. A child process generates
+exactly one palette, so its view is always right.
+
 ## Usage
 
 ```

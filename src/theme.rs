@@ -30,6 +30,33 @@ fn myrgb(m: Myrgb) -> Rgb {
     Rgb::new(r, g, b)
 }
 
+/// Parse the `key #rrggbb` lines printed by `palette --raw`
+/// (background/foreground/cursor/color0..color15, all 19 required).
+pub fn parse_raw_palette(text: &str) -> Result<Palette> {
+    let get = |key: &str| -> Result<Rgb> {
+        text.lines()
+            .find_map(|line| {
+                let (k, v) = line.split_once(' ')?;
+                if k == key {
+                    Rgb::from_hex(v.trim())
+                } else {
+                    None
+                }
+            })
+            .with_context(|| format!("palette output is missing {key}"))
+    };
+    let mut colors = [Rgb::new(0, 0, 0); 16];
+    for (i, c) in colors.iter_mut().enumerate() {
+        *c = get(&format!("color{i}"))?;
+    }
+    Ok(Palette {
+        background: get("background")?,
+        foreground: get("foreground")?,
+        cursor: get("cursor")?,
+        colors,
+    })
+}
+
 fn load_config() -> Result<wallust::config::Config> {
     let globals = wallust::args::Globals::default();
     wallust::config::Config::new(&globals).context("failed to load wallust config")

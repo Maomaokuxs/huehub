@@ -40,6 +40,10 @@ enum Command {
         wallpaper: PathBuf,
         #[command(flatten)]
         mode: Mode,
+        /// Print only the raw 19-color palette (`key #rrggbb` lines),
+        /// used by `apply` to generate palettes in child processes
+        #[arg(long)]
+        raw: bool,
     },
     /// Generate the schemes and apply the requested one
     Apply {
@@ -57,7 +61,11 @@ enum Command {
 fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
-        Command::Palette { wallpaper, mode } => cmd_palette(&wallpaper, mode.light),
+        Command::Palette {
+            wallpaper,
+            mode,
+            raw,
+        } => cmd_palette(&wallpaper, mode.light, raw),
         Command::Apply {
             wallpaper,
             mode,
@@ -94,7 +102,17 @@ fn print_palette(wallpaper: &Path, light: bool) -> Result<theme::ThemeColors> {
     Ok(tc)
 }
 
-fn cmd_palette(wallpaper: &Path, light: bool) -> Result<()> {
+fn cmd_palette(wallpaper: &Path, light: bool, raw: bool) -> Result<()> {
+    if raw {
+        let pal = theme::load_palette(wallpaper, light)?;
+        println!("background {}", pal.background.to_hex());
+        println!("foreground {}", pal.foreground.to_hex());
+        println!("cursor {}", pal.cursor.to_hex());
+        for (i, c) in pal.colors.iter().enumerate() {
+            println!("color{i} {}", c.to_hex());
+        }
+        return Ok(());
+    }
     let tc = print_palette(wallpaper, light)?;
     let r = roles::roles_for(&tc, light);
     println!("--- roles ---");
@@ -116,8 +134,22 @@ fn cmd_palette(wallpaper: &Path, light: bool) -> Result<()> {
 fn cmd_apply(wallpaper: &Path, light: bool, dry_run: bool) -> Result<()> {
     // Both schemes are always generated (light16 palette -> day theme,
     // dark16 palette -> night theme); the requested one is applied.
-    let day = print_palette_quiet(wallpaper, true)?;
-    let night = print_palette_quiet(wallpaper, false)?;
+    //
+    // Each palette is generated in a fresh child process (this same
+    // binary, `palette --raw`): wallust's salience colorspace keeps a
+    // process-global CAM16 view (`CAM16_VIEW: OnceLock` in
+    // salience.rs) that is set from the FIRST gen_colors call's palette
+    // sort order and silently ignored afterwards. Light16 sorts
+    // DarkFirst, Dark16 sorts LightFirst, so generating both palettes
+    // in one process poisons the second one (observed: dark color4
+    // came out #717689 instead of the CLI's #776168, while a
+    // single-palette process matched the CLI exactly). A child process
+    // makes exactly one gen_colors call, so its view is always right.
+    let day_pal = load_palette_in_child(wallpaper, true)?;
+    let night_pal = load_palette_in_child(wallpaper, false)?;
+    let avg = theme::average_color(wallpaper)?;
+    let day = theme::derive_day(&day_pal, avg);
+    let night = theme::derive_night(&night_pal);
     let roles_light = roles::roles_for(&day, true);
     let roles_dark = roles::roles_for(&night, false);
     let light_text = scheme_file::render_scheme(
@@ -172,13 +204,30 @@ fn cmd_apply(wallpaper: &Path, light: bool, dry_run: bool) -> Result<()> {
     Ok(())
 }
 
-/// Same as print_palette but without printing (used by `apply`).
-fn print_palette_quiet(wallpaper: &Path, light: bool) -> Result<theme::ThemeColors> {
-    let pal = theme::load_palette(wallpaper, light)?;
-    let avg = theme::average_color(wallpaper)?;
-    Ok(if light {
-        theme::derive_day(&pal, avg)
-    } else {
-        theme::derive_night(&pal)
-    })
+/// Generate one palette in a fresh child process (see cmd_apply for
+/// why: wallust's global CAM16 view is fixed by the first gen_colors
+/// call in a process, so a process may only generate one palette).
+fn load_palette_in_child(wallpaper: &Path, light: bool) -> Result<theme::Palette> {
+    use anyhow::Context as _;
+    let exe = std::env::current_exe().context("cannot find own executable")?;
+    let out = std::process::Command::new(exe)
+        .args([
+            "palette",
+            "--wallpaper",
+            &wallpaper.to_string_lossy(),
+            if light { "--light" } else { "--dark" },
+            "--raw",
+        ])
+        .output()
+        .context("failed to spawn palette child process")?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        anyhow::bail!(
+            "palette child process failed ({}): {}",
+            if light { "light" } else { "dark" },
+            err.trim()
+        );
+    }
+    let text = String::from_utf8(out.stdout).context("palette child output is not UTF-8")?;
+    theme::parse_raw_palette(&text)
 }
