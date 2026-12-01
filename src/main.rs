@@ -1,3 +1,4 @@
+mod backends;
 mod color;
 mod distribute;
 mod roles;
@@ -5,15 +6,17 @@ mod scheme_file;
 mod sha1;
 mod theme;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
+use backends::Engine;
 use clap::{Args, Parser, Subcommand};
+use color::Rgb;
 use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
 #[command(
     name = "huehub",
     version,
-    about = "KDE Plasma color schemes from a wallust palette"
+    about = "Color distribution hub: palettes from wallust / hellwal / static files, distributed to KDE Plasma color schemes"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -23,33 +26,41 @@ struct Cli {
 #[derive(Args)]
 #[group(required = true, multiple = false, id = "mode")]
 struct Mode {
-    /// Daytime: light16 palette, day derivation
+    /// Daytime: light palette, day derivation
     #[arg(long)]
     light: bool,
-    /// Nighttime: dark16 palette, night derivation
+    /// Nighttime: dark palette, night derivation
     #[arg(long)]
     dark: bool,
 }
 
+#[derive(Args)]
+struct Source {
+    /// Wallpaper image (wallust / hellwal engines)
+    #[arg(long)]
+    wallpaper: Option<PathBuf>,
+    /// Extractor engine: wallust | hellwal | static.
+    /// Overrides THEME_ENGINE and ~/.config/by-mgr/theme-engine.
+    #[arg(long)]
+    engine: Option<String>,
+    /// Palette JSON file (static engine; implies --engine static)
+    #[arg(long)]
+    palette: Option<PathBuf>,
+}
+
 #[derive(Subcommand)]
 enum Command {
-    /// Print the wallust palette and the derived theme colors (no writes)
+    /// Print the palette and the derived theme colors (no writes)
     Palette {
-        /// Wallpaper image
-        #[arg(long)]
-        wallpaper: PathBuf,
+        #[command(flatten)]
+        source: Source,
         #[command(flatten)]
         mode: Mode,
-        /// Print only the raw 19-color palette (`key #rrggbb` lines),
-        /// used by `apply` to generate palettes in child processes
-        #[arg(long)]
-        raw: bool,
     },
     /// Generate the schemes and apply the requested one
     Apply {
-        /// Wallpaper image
-        #[arg(long)]
-        wallpaper: PathBuf,
+        #[command(flatten)]
+        source: Source,
         #[command(flatten)]
         mode: Mode,
         /// Print the .colors files instead of writing/applying them
@@ -61,28 +72,66 @@ enum Command {
 fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
-        Command::Palette {
-            wallpaper,
-            mode,
-            raw,
-        } => cmd_palette(&wallpaper, mode.light, raw),
+        Command::Palette { source, mode } => {
+            let engine = resolve_source_engine(&source)?;
+            validate(engine, &source)?;
+            cmd_palette(&source, engine, mode.light)
+        }
         Command::Apply {
-            wallpaper,
+            source,
             mode,
             dry_run,
-        } => cmd_apply(&wallpaper, mode.light, dry_run),
+        } => {
+            let engine = resolve_source_engine(&source)?;
+            validate(engine, &source)?;
+            cmd_apply(&source, engine, mode.light, dry_run)
+        }
     }
 }
 
-fn print_palette(wallpaper: &Path, light: bool) -> Result<theme::ThemeColors> {
-    let pal = theme::load_palette(wallpaper, light)?;
-    let avg = theme::average_color(wallpaper)?;
+/// A palette file on the command line implies the static engine,
+/// unless --engine explicitly says otherwise.
+fn resolve_source_engine(source: &Source) -> Result<Engine> {
+    if source.engine.is_none() && source.palette.is_some() {
+        return Ok(Engine::Static);
+    }
+    backends::resolve_engine(source.engine.as_deref())
+}
+
+fn validate(engine: Engine, source: &Source) -> Result<()> {
+    match engine {
+        Engine::Static => {
+            anyhow::ensure!(source.palette.is_some(), "static engine needs --palette <file>");
+        }
+        _ => {
+            anyhow::ensure!(
+                source.wallpaper.is_some(),
+                "{} engine needs --wallpaper <image>",
+                engine.name()
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The day derivation needs the image mean color (theme-sync.sh's
+/// AVGHEX). When the palette actually came from a static file there is
+/// no wallpaper: the palette's background is the anchor the day theme
+/// is built from.
+fn average_for(engine: Engine, image: Option<&Path>, pal: &theme::Palette) -> Result<Rgb> {
+    match engine {
+        Engine::Static => Ok(pal.background),
+        _ => theme::average_color(image.context("no wallpaper for average color")?),
+    }
+}
+
+fn print_palette(source: &Path, pal: &theme::Palette, avg: Rgb, light: bool) -> Result<theme::ThemeColors> {
     let tc = if light {
-        theme::derive_day(&pal, avg)
+        theme::derive_day(pal, avg)
     } else {
-        theme::derive_night(&pal)
+        theme::derive_night(pal)
     };
-    println!("wallpaper: {}", wallpaper.display());
+    println!("source: {}", source.display());
     println!(
         "mode: {} ({} palette)",
         if light { "light" } else { "dark" },
@@ -102,18 +151,20 @@ fn print_palette(wallpaper: &Path, light: bool) -> Result<theme::ThemeColors> {
     Ok(tc)
 }
 
-fn cmd_palette(wallpaper: &Path, light: bool, raw: bool) -> Result<()> {
-    if raw {
-        let pal = theme::load_palette(wallpaper, light)?;
-        println!("background {}", pal.background.to_hex());
-        println!("foreground {}", pal.foreground.to_hex());
-        println!("cursor {}", pal.cursor.to_hex());
-        for (i, c) in pal.colors.iter().enumerate() {
-            println!("color{i} {}", c.to_hex());
-        }
-        return Ok(());
-    }
-    let tc = print_palette(wallpaper, light)?;
+fn cmd_palette(source: &Source, engine: Engine, light: bool) -> Result<()> {
+    let (pal, actual) = backends::load_palette(
+        engine,
+        source.wallpaper.as_deref(),
+        source.palette.as_deref(),
+        light,
+    )?;
+    let avg = average_for(actual, source.wallpaper.as_deref(), &pal)?;
+    let shown = source
+        .wallpaper
+        .as_deref()
+        .or(source.palette.as_deref())
+        .context("no source path to show")?;
+    let tc = print_palette(shown, &pal, avg, light)?;
     let r = roles::roles_for(&tc, light);
     println!("--- roles ---");
     println!("primary: {}", r.primary.to_hex());
@@ -131,23 +182,27 @@ fn cmd_palette(wallpaper: &Path, light: bool, raw: bool) -> Result<()> {
     Ok(())
 }
 
-fn cmd_apply(wallpaper: &Path, light: bool, dry_run: bool) -> Result<()> {
-    // Both schemes are always generated (light16 palette -> day theme,
-    // dark16 palette -> night theme); the requested one is applied.
+fn cmd_apply(source: &Source, engine: Engine, light: bool, dry_run: bool) -> Result<()> {
+    // Both schemes are always generated (light palette -> day theme,
+    // dark palette -> night theme); the requested one is applied.
     //
-    // Each palette is generated in a fresh child process (this same
-    // binary, `palette --raw`): wallust's salience colorspace keeps a
-    // process-global CAM16 view (`CAM16_VIEW: OnceLock` in
-    // salience.rs) that is set from the FIRST gen_colors call's palette
-    // sort order and silently ignored afterwards. Light16 sorts
-    // DarkFirst, Dark16 sorts LightFirst, so generating both palettes
-    // in one process poisons the second one (observed: dark color4
-    // came out #717689 instead of the CLI's #776168, while a
-    // single-palette process matched the CLI exactly). A child process
-    // makes exactly one gen_colors call, so its view is always right.
-    let day_pal = load_palette_in_child(wallpaper, true)?;
-    let night_pal = load_palette_in_child(wallpaper, false)?;
-    let avg = theme::average_color(wallpaper)?;
+    // Every backend runs as its own process (the wallust/hellwal CLIs,
+    // or a plain file read for static), so the wallust CAM16-view bug
+    // that forced the old child-process workaround cannot happen here:
+    // one CLI invocation computes exactly one palette.
+    let (day_pal, day_engine) = backends::load_palette(
+        engine,
+        source.wallpaper.as_deref(),
+        source.palette.as_deref(),
+        true,
+    )?;
+    let (night_pal, _) = backends::load_palette(
+        engine,
+        source.wallpaper.as_deref(),
+        source.palette.as_deref(),
+        false,
+    )?;
+    let avg = average_for(day_engine, source.wallpaper.as_deref(), &day_pal)?;
     let day = theme::derive_day(&day_pal, avg);
     let night = theme::derive_night(&night_pal);
     let roles_light = roles::roles_for(&day, true);
@@ -202,32 +257,4 @@ fn cmd_apply(wallpaper: &Path, light: bool, dry_run: bool) -> Result<()> {
     );
     println!("applied {} hash={hash}", applied.display());
     Ok(())
-}
-
-/// Generate one palette in a fresh child process (see cmd_apply for
-/// why: wallust's global CAM16 view is fixed by the first gen_colors
-/// call in a process, so a process may only generate one palette).
-fn load_palette_in_child(wallpaper: &Path, light: bool) -> Result<theme::Palette> {
-    use anyhow::Context as _;
-    let exe = std::env::current_exe().context("cannot find own executable")?;
-    let out = std::process::Command::new(exe)
-        .args([
-            "palette",
-            "--wallpaper",
-            &wallpaper.to_string_lossy(),
-            if light { "--light" } else { "--dark" },
-            "--raw",
-        ])
-        .output()
-        .context("failed to spawn palette child process")?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        anyhow::bail!(
-            "palette child process failed ({}): {}",
-            if light { "light" } else { "dark" },
-            err.trim()
-        );
-    }
-    let text = String::from_utf8(out.stdout).context("palette child output is not UTF-8")?;
-    theme::parse_raw_palette(&text)
 }

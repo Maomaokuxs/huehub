@@ -1,13 +1,14 @@
-//! Palette extraction (wallust library) and the theme derivation that
-//! theme-sync.sh performs (day/night formulas + contrast guard).
+//! Palette extraction (via external backends, see [`crate::backends`])
+//! and the theme derivation that theme-sync.sh performs (day/night
+//! formulas + contrast guard).
 //!
 //! The derivation mirrors theme-sync.sh line by line so the colors here
 //! are the same ones the rest of the theme already uses.
 
 use crate::color::{round_half_even, Rgb};
 use anyhow::{Context, Result};
+use image::GenericImageView;
 use std::path::Path;
-use wallust::colors::Myrgb;
 
 #[derive(Debug, Clone)]
 pub struct Palette {
@@ -25,95 +26,27 @@ pub struct ThemeColors {
     pub muted: Rgb,
 }
 
-fn myrgb(m: Myrgb) -> Rgb {
-    let (r, g, b) = m.to_rgb8();
-    Rgb::new(r, g, b)
-}
-
-/// Parse the `key #rrggbb` lines printed by `palette --raw`
-/// (background/foreground/cursor/color0..color15, all 19 required).
-pub fn parse_raw_palette(text: &str) -> Result<Palette> {
-    let get = |key: &str| -> Result<Rgb> {
-        text.lines()
-            .find_map(|line| {
-                let (k, v) = line.split_once(' ')?;
-                if k == key {
-                    Rgb::from_hex(v.trim())
-                } else {
-                    None
-                }
-            })
-            .with_context(|| format!("palette output is missing {key}"))
-    };
-    let mut colors = [Rgb::new(0, 0, 0); 16];
-    for (i, c) in colors.iter_mut().enumerate() {
-        *c = get(&format!("color{i}"))?;
-    }
-    Ok(Palette {
-        background: get("background")?,
-        foreground: get("foreground")?,
-        cursor: get("cursor")?,
-        colors,
-    })
-}
-
-fn load_config() -> Result<wallust::config::Config> {
-    let globals = wallust::args::Globals::default();
-    wallust::config::Config::new(&globals).context("failed to load wallust config")
-}
-
-/// Load the user's wallust.toml, force the day/night palette variant, and
-/// generate the palette for `image` with the wallust library. The wallust
-/// CLI is invoked with `-b resized -c salience -p light16|dark16 -k`; the
-/// first three come from the toml / the palette override below, and
-/// `check_contrast` comes from the toml, so this is the same call.
-pub fn load_palette(image: &Path, light: bool) -> Result<Palette> {
-    let mut conf = load_config()?;
-    conf.palette = if light {
-        wallust::palettes::Palette::Light16
-    } else {
-        wallust::palettes::Palette::Dark16
-    };
-    conf.true_th = conf.threshold.unwrap_or_default();
-    let cache_path = dirs::cache_dir().context("no cache dir")?;
-    // overwrite_cache = true, mirroring the CLI's `-w` flag that
-    // theme-sync.sh always passes: always recompute instead of trusting a
-    // possibly stale cached palette.
-    let colors = wallust::gen_colors(image, &conf, false, &cache_path, false, true, true)
-        .context("wallust palette generation failed")?;
-    Ok(Palette {
-        background: myrgb(colors.background),
-        foreground: myrgb(colors.foreground),
-        cursor: myrgb(colors.cursor),
-        colors: [
-            myrgb(colors.color0),
-            myrgb(colors.color1),
-            myrgb(colors.color2),
-            myrgb(colors.color3),
-            myrgb(colors.color4),
-            myrgb(colors.color5),
-            myrgb(colors.color6),
-            myrgb(colors.color7),
-            myrgb(colors.color8),
-            myrgb(colors.color9),
-            myrgb(colors.color10),
-            myrgb(colors.color11),
-            myrgb(colors.color12),
-            myrgb(colors.color13),
-            myrgb(colors.color14),
-            myrgb(colors.color15),
-        ],
-    })
-}
-
-/// Mean color of the image (theme-sync.sh's AVGHEX): average of the RGB
-/// bytes the configured wallust backend produces for the image.
+/// Mean color of the image (theme-sync.sh's AVGHEX): the same computation
+/// wallust's `resized` backend does — decode, halve each dimension once
+/// when either side is >= 1024, Gaussian-resize, then average the RGB
+/// bytes. Uses the `image` crate directly (no wallust library).
 pub fn average_color(image: &Path) -> Result<Rgb> {
-    let conf = load_config()?;
-    let bytes = conf
-        .backend
-        .main()(image)
-        .context("wallust backend failed")?;
+    let img = image::ImageReader::open(image)
+        .context("cannot open wallpaper")?
+        .with_guessed_format()
+        .context("cannot guess wallpaper format")?
+        .decode()
+        .context("cannot decode wallpaper")?;
+    let (true_w, true_h) = img.dimensions();
+    let (w, h) = if true_w >= 1024 || true_h >= 1024 {
+        (true_w / 2, true_h / 2)
+    } else {
+        (true_w, true_h)
+    };
+    let bytes = img
+        .resize(w, h, image::imageops::FilterType::Gaussian)
+        .into_rgb8()
+        .into_raw();
     let mut r: u64 = 0;
     let mut g: u64 = 0;
     let mut b: u64 = 0;
@@ -124,7 +57,7 @@ pub fn average_color(image: &Path) -> Result<Rgb> {
         b += px[2] as u64;
         n += 1;
     }
-    anyhow::ensure!(n > 0, "wallust backend returned no pixels");
+    anyhow::ensure!(n > 0, "wallpaper has no pixels");
     Ok(Rgb::new((r / n) as u8, (g / n) as u8, (b / n) as u8))
 }
 

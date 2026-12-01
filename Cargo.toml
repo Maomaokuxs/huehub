@@ -2,11 +2,12 @@
 name = "huehub"
 version = "0.1.0"
 edition = "2024"
-description = "KDE Plasma color schemes from a wallust palette (distribution logic written from scratch; no Monet remapping)"
+description = "Color distribution hub: KDE Plasma color schemes from wallust/hellwal/static palettes"
 license = "GPL-3.0"
 
 [dependencies]
-wallust = "3.5"
 anyhow = "1"
 clap = { version = "4.6", features = ["derive"] }
 dirs = "7"
+serde_json = "1"
+image = "0.25"
