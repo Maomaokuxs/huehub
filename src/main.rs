@@ -56,6 +56,10 @@ enum Command {
         source: Source,
         #[command(flatten)]
         mode: Mode,
+        /// Print only the raw palette JSON (wallust/hellwal shape),
+        /// for theme-sync.sh; nothing else is printed
+        #[arg(long)]
+        json: bool,
     },
     /// Generate the schemes and apply the requested one
     Apply {
@@ -66,25 +70,41 @@ enum Command {
         /// Print the .colors files instead of writing/applying them
         #[arg(long)]
         dry_run: bool,
+        /// Use this palette JSON file for the requested mode instead of
+        /// extracting it (theme-sync.sh passes the palette it already
+        /// extracted, so each mode is computed exactly once). The other
+        /// mode is still extracted. An unreadable/invalid file falls
+        /// back to extraction.
+        #[arg(long)]
+        mode_palette: Option<PathBuf>,
     },
 }
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
-        Command::Palette { source, mode } => {
+        Command::Palette {
+            source,
+            mode,
+            json,
+        } => {
             let engine = resolve_source_engine(&source)?;
             validate(engine, &source)?;
-            cmd_palette(&source, engine, mode.light)
+            if json {
+                cmd_palette_json(&source, engine, mode.light)
+            } else {
+                cmd_palette(&source, engine, mode.light)
+            }
         }
         Command::Apply {
             source,
             mode,
             dry_run,
+            mode_palette,
         } => {
             let engine = resolve_source_engine(&source)?;
             validate(engine, &source)?;
-            cmd_apply(&source, engine, mode.light, dry_run)
+            cmd_apply(&source, engine, mode.light, dry_run, mode_palette.as_deref())
         }
     }
 }
@@ -182,7 +202,52 @@ fn cmd_palette(source: &Source, engine: Engine, light: bool) -> Result<()> {
     Ok(())
 }
 
-fn cmd_apply(source: &Source, engine: Engine, light: bool, dry_run: bool) -> Result<()> {
+fn cmd_palette_json(source: &Source, engine: Engine, light: bool) -> Result<()> {
+    let (pal, _) = backends::load_palette(
+        engine,
+        source.wallpaper.as_deref(),
+        source.palette.as_deref(),
+        light,
+    )?;
+    println!("{}", backends::palette_json(&pal));
+    Ok(())
+}
+
+/// The requested mode's palette: the file theme-sync.sh hands over
+/// when it already extracted it, otherwise a fresh extraction.
+/// Returns the palette and the engine that (would have) produced it.
+fn mode_palette_or_extract(
+    source: &Source,
+    engine: Engine,
+    mode_file: Option<&Path>,
+    light: bool,
+) -> Result<(theme::Palette, Engine)> {
+    if let Some(f) = mode_file {
+        if let Ok(text) = std::fs::read_to_string(f) {
+            if let Ok(pal) = backends::parse_palette_json(&text) {
+                return Ok((pal, engine));
+            }
+        }
+        eprintln!(
+            "huehub: --mode-palette {} unreadable, extracting instead",
+            f.display()
+        );
+    }
+    backends::load_palette(
+        engine,
+        source.wallpaper.as_deref(),
+        source.palette.as_deref(),
+        light,
+    )
+}
+
+fn cmd_apply(
+    source: &Source,
+    engine: Engine,
+    light: bool,
+    dry_run: bool,
+    mode_palette: Option<&Path>,
+) -> Result<()> {
     // Both schemes are always generated (light palette -> day theme,
     // dark palette -> night theme); the requested one is applied.
     //
@@ -190,18 +255,26 @@ fn cmd_apply(source: &Source, engine: Engine, light: bool, dry_run: bool) -> Res
     // or a plain file read for static), so the wallust CAM16-view bug
     // that forced the old child-process workaround cannot happen here:
     // one CLI invocation computes exactly one palette.
-    let (day_pal, day_engine) = backends::load_palette(
-        engine,
-        source.wallpaper.as_deref(),
-        source.palette.as_deref(),
-        true,
-    )?;
-    let (night_pal, _) = backends::load_palette(
-        engine,
-        source.wallpaper.as_deref(),
-        source.palette.as_deref(),
-        false,
-    )?;
+    let (day_pal, day_engine) = if light {
+        mode_palette_or_extract(source, engine, mode_palette, true)?
+    } else {
+        backends::load_palette(
+            engine,
+            source.wallpaper.as_deref(),
+            source.palette.as_deref(),
+            true,
+        )?
+    };
+    let (night_pal, _) = if !light {
+        mode_palette_or_extract(source, engine, mode_palette, false)?
+    } else {
+        backends::load_palette(
+            engine,
+            source.wallpaper.as_deref(),
+            source.palette.as_deref(),
+            false,
+        )?
+    };
     let avg = average_for(day_engine, source.wallpaper.as_deref(), &day_pal)?;
     let day = theme::derive_day(&day_pal, avg);
     let night = theme::derive_night(&night_pal);

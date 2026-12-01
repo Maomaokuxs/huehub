@@ -127,21 +127,109 @@ fn wallust_json_path() -> Result<PathBuf> {
     Ok(cache.join("by-mgr/wallust-palette.json"))
 }
 
+/// Serialize a palette back to the wallust/hellwal JSON shape
+/// (`{"colors": {...}, "special": {...}}`): what `palette --json`
+/// prints for theme-sync.sh. The `wallpaper` key the template adds
+/// is not reproduced; no consumer reads it.
+pub fn palette_json(pal: &Palette) -> String {
+    let mut colors = serde_json::Map::new();
+    for (i, c) in pal.colors.iter().enumerate() {
+        colors.insert(format!("color{i}"), serde_json::Value::String(c.to_hex()));
+    }
+    serde_json::json!({
+        "colors": colors,
+        "special": {
+            "background": pal.background.to_hex(),
+            "foreground": pal.foreground.to_hex(),
+            "cursor": pal.cursor.to_hex(),
+        }
+    })
+    .to_string()
+}
+
+/// A throwaway wallust config dir: a copy of the user's wallust.toml
+/// with the template target redirected to a temp file, plus the
+/// templates dir. wallust's template output then lands in the temp
+/// file instead of the shared ~/.cache/by-mgr/wallust-palette.json,
+/// which the dark16 run used to overwrite after the light16 run
+/// (huehub apply computes both modes; the shared file ended up
+/// holding the dark palette in day mode).
+struct WallustSandbox {
+    dir: PathBuf,
+    json_path: PathBuf,
+}
+
+fn copy_dir(src: &Path, dst: &Path) -> Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)
+        .with_context(|| format!("cannot read {}", src.display()))?
+    {
+        let entry = entry?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&from, &to)?;
+        } else {
+            std::fs::copy(&from, &to)
+                .with_context(|| format!("cannot copy {}", from.display()))?;
+        }
+    }
+    Ok(())
+}
+
+fn wallust_sandbox() -> Result<WallustSandbox> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let dir =
+        std::env::temp_dir().join(format!("huehub-wallust-{}-{n}", std::process::id()));
+    std::fs::create_dir_all(&dir)?;
+    let config_dir = dirs::config_dir()
+        .context("no config dir")?
+        .join("wallust");
+    let toml = std::fs::read_to_string(config_dir.join("wallust.toml"))
+        .context("cannot read ~/.config/wallust/wallust.toml")?;
+    let json_path = dir.join("palette.json");
+    // The template target in the user's toml: "~/.cache/by-mgr/..." (or
+    // the expanded $HOME form). Redirect exactly that one value; if
+    // neither spelling is there, fail loudly instead of guessing where
+    // the palette JSON goes (guessing wrong would clobber the shared
+    // file again).
+    let shared_tilde = "~/.cache/by-mgr/wallust-palette.json";
+    let shared_abs = wallust_json_path()?;
+    let shared_abs = shared_abs.to_string_lossy().into_owned();
+    let mut new_toml = toml.clone();
+    let mut replaced = false;
+    for cand in [shared_tilde, shared_abs.as_str()] {
+        if new_toml.contains(cand) {
+            new_toml = new_toml.replacen(cand, &json_path.to_string_lossy(), 1);
+            replaced = true;
+            break;
+        }
+    }
+    anyhow::ensure!(
+        replaced,
+        "wallust.toml does not point its template at ~/.cache/by-mgr/wallust-palette.json; refusing to guess where the palette JSON goes"
+    );
+    std::fs::write(dir.join("wallust.toml"), new_toml)?;
+    copy_dir(&config_dir.join("templates"), &dir.join("templates"))?;
+    Ok(WallustSandbox { dir, json_path })
+}
+
 /// wallust CLI, same invocation theme-sync.sh uses:
 /// `wallust run -q -s -b resized -c salience -p light16|dark16 -k -w <img>`.
-/// The template in ~/.config/wallust/wallust.toml writes the JSON to
+/// The template output goes to a throwaway config dir (see
+/// [`wallust_sandbox`]), never to the shared
 /// ~/.cache/by-mgr/wallust-palette.json.
 fn wallust_palette(image: &Path, light: bool) -> Result<Palette> {
     let pal = if light { "light16" } else { "dark16" };
     let bin = wallust_bin();
-    let json_path = wallust_json_path()?;
-    // Drop any stale template output first: wallust does not clear it on
-    // failure, and a leftover file from the previous wallpaper would be
-    // mistaken for this run's success (theme-sync.sh, 2026-11-29).
-    let _ = std::fs::remove_file(&json_path);
+    let sandbox = wallust_sandbox()?;
     let status = Command::new("timeout")
         .args(["30"])
         .arg(&bin)
+        .arg("-d")
+        .arg(&sandbox.dir)
         .args([
             "run", "-q", "-s", "-b", "resized", "-c", "salience", "-p", pal, "-k", "-w",
         ])
@@ -150,11 +238,15 @@ fn wallust_palette(image: &Path, light: bool) -> Result<Palette> {
         .stderr(Stdio::null())
         .status()
         .with_context(|| format!("failed to run {}", bin.display()))?;
-    anyhow::ensure!(status.success(), "wallust exited with {status}");
-    let text =
-        std::fs::read_to_string(&json_path).context("wallust wrote no palette JSON")?;
-    anyhow::ensure!(!text.trim().is_empty(), "wallust palette JSON is empty");
-    parse_palette_json(&text).context("wallust palette JSON is invalid")
+    let result = (|| -> Result<Palette> {
+        anyhow::ensure!(status.success(), "wallust exited with {status}");
+        let text = std::fs::read_to_string(&sandbox.json_path)
+            .context("wallust wrote no palette JSON")?;
+        anyhow::ensure!(!text.trim().is_empty(), "wallust palette JSON is empty");
+        parse_palette_json(&text).context("wallust palette JSON is invalid")
+    })();
+    let _ = std::fs::remove_dir_all(&sandbox.dir);
+    result
 }
 
 fn hellwal_once(image: &Path, light: bool) -> Result<Palette> {
