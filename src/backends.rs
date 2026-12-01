@@ -108,18 +108,15 @@ pub fn parse_palette_json(text: &str) -> Result<Palette> {
 }
 
 fn wallust_bin() -> PathBuf {
-    // theme-sync.sh resolves the same way: PATH first, then the
-    // cargo-installed fallback (kept for machines that still have it).
+    // PATH first, then the RPM-installed fallback (/usr/bin/wallust).
+    // The cargo-installed wallust was removed 2026-12-01 (RPM 3.5.2 in use).
     if let Ok(out) = Command::new("sh").args(["-c", "command -v wallust"]).output() {
         let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
         if !p.is_empty() {
             return PathBuf::from(p);
         }
     }
-    if let Some(home) = dirs::home_dir() {
-        return home.join(".cargo/bin/wallust");
-    }
-    PathBuf::from("wallust")
+    PathBuf::from("/usr/bin/wallust")
 }
 
 fn wallust_json_path() -> Result<PathBuf> {
