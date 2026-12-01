@@ -129,7 +129,11 @@ pub fn roles_for(t: &ThemeColors, light: bool) -> Roles {
     let (neu, sel_neu) = {
         let (h, _l, s) = primary.to_hls();
         if light {
-            (Rgb::from_hls(h, 0.25, s), Rgb::from_hls(h, 0.75, s))
+            // sel_neu 0.75 proved too pale: Chrome's lightened tab came out
+            // almost identical to the panel background, so the selected tab
+            // was barely distinguishable. 0.85 keeps the tab a clear light
+            // accent tint (and reads better on the accent, 2.7:1).
+            (Rgb::from_hls(h, 0.25, s), Rgb::from_hls(h, 0.85, s))
         } else {
             (Rgb::from_hls(h, 0.75, s), Rgb::from_hls(h, 0.80, s))
         }
