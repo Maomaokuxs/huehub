@@ -1,6 +1,7 @@
 mod backends;
 mod color;
 mod distribute;
+mod gtk;
 mod roles;
 mod scheme_file;
 mod sha1;
@@ -16,7 +17,7 @@ use std::path::{Path, PathBuf};
 #[command(
     name = "huehub",
     version,
-    about = "Color distribution hub: palettes from wallust / hellwal / static files, distributed to KDE Plasma color schemes"
+    about = "Color distribution hub: palettes from wallust / hellwal / static files, distributed to KDE Plasma color schemes and GTK (hud-breeze) colors"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -317,6 +318,11 @@ fn cmd_apply(
     }
     let dir = distribute::color_schemes_dir()?;
     let written = distribute::write_all(&dir, &light_text, &dark_text, &light_dt, &dark_dt)?;
+    // GTK (hud-breeze) is distributed before the KDE scheme is applied,
+    // so a GTK failure stops the apply instead of leaving a new KDE
+    // scheme active with stale GTK colors.
+    let requested = if light { &day } else { &night };
+    gtk::distribute_gtk(requested, light)?;
     distribute::apply_scheme(&dir, light)?;
     let applied = if light {
         &written.light_path
