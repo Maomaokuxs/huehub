@@ -5,9 +5,13 @@
 //! are deterministic mixes of the theme colors. There is no Monet/HCT
 //! remapping: the scheme colors *are* the wallust colors.
 //!
-//! The semantic colors (link / negative / neutral / positive / visited)
-//! have no wallust counterpart; they use the fixed values observed in the
-//! generated schemes on this machine, per light/dark scheme.
+//! The semantic colors (link / negative / positive / visited) have no
+//! wallust counterpart; they use the fixed values observed in the
+//! generated schemes on this machine, per light/dark scheme. The
+//! "neutral" is the exception: it follows the accent (same hue and
+//! saturation, lightness set per role) instead of a fixed orange, so a
+//! selected tab or neutral indicator matches the wallpaper instead of
+//! always showing orange.
 
 use crate::color::Rgb;
 use crate::theme::ThemeColors;
@@ -89,30 +93,46 @@ pub fn roles_for(t: &ThemeColors, light: bool) -> Roles {
     };
 
     let link = if light { hex("#006787") } else { hex("#45A8D2") };
-    let (neg, neu, pos, vis, sel_link, sel_neg, sel_neu, sel_pos, sel_vis) = if light {
+    let (neg, pos, vis, sel_link, sel_neg, sel_pos, sel_vis) = if light {
         (
             hex("#B12F0F"),
-            hex("#8B5100"),
             hex("#006F1E"),
             hex("#913E8B"),
             hex("#62C1EC"),
             hex("#FD6441"),
-            hex("#FA9A24"),
             hex("#94F992"),
             hex("#FE9DF1"),
         )
     } else {
         (
             hex("#FF7352"),
-            hex("#FA9A24"),
             hex("#50B254"),
             hex("#D97DCF"),
             hex("#1189B1"),
             hex("#9C1F00"),
-            hex("#EA8D12"),
             hex("#0E7C25"),
             hex("#752471"),
         )
+    };
+
+    // Neutral follows the accent (same hue/saturation), with a different
+    // lightness per role — foreground and background must not share one
+    // value:
+    //  - general `neu` is text on the (light/dark) surfaces: dark in
+    //    light mode, light in dark mode;
+    //  - `sel_neu` is text on the mid-tone accent background: light in
+    //    both modes. Chrome lightens the Selection ForegroundNeutral by
+    //    ~0.14 lightness for the selected-tab background, so `sel_neu`
+    //    must stay well below near-white or the tab highlight disappears
+    //    into the tab bar; it must also stay clear of the accent's own
+    //    lightness or the on-accent text becomes unreadable.
+    let (neu, sel_neu) = {
+        let (h, _l, s) = primary.to_hls();
+        if light {
+            (Rgb::from_hls(h, 0.25, s), Rgb::from_hls(h, 0.75, s))
+        } else {
+            (Rgb::from_hls(h, 0.75, s), Rgb::from_hls(h, 0.80, s))
+        }
     };
 
     Roles {
