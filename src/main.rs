@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
 #[command(
-    name = "wallust-kde",
+    name = "huehub",
     version,
     about = "KDE Plasma color schemes from a wallust palette"
 )]
@@ -197,7 +197,7 @@ fn cmd_apply(wallpaper: &Path, light: bool, dry_run: bool) -> Result<()> {
     };
     let hash = distribute::write_scheme_hash(applied)?;
     distribute::notify(
-        "wallust-kde",
+        "huehub",
         &format!("Applied {} (hash {})", applied.display(), hash),
     );
     println!("applied {} hash={hash}", applied.display());

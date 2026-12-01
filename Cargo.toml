@@ -1,5 +1,5 @@
 [package]
-name = "wallust-kde"
+name = "huehub"
 version = "0.1.0"
 edition = "2024"
 description = "KDE Plasma color schemes from a wallust palette (distribution logic written from scratch; no Monet remapping)"

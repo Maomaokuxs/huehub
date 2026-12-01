@@ -88,6 +88,6 @@ pub fn write_scheme_hash(scheme_file: &Path) -> Result<String> {
 
 pub fn notify(summary: &str, body: &str) {
     let _ = Command::new("notify-send")
-        .args(["--app-name", "wallust-kde", summary, body])
+        .args(["--app-name", "huehub", summary, body])
         .status();
 }

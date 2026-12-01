@@ -1,4 +1,4 @@
-# wallust-kde
+# huehub
 
 KDE Plasma color schemes generated from a wallust palette — with the
 distribution logic written from scratch in Rust.
@@ -31,9 +31,9 @@ exactly one palette, so its view is always right.
 ## Usage
 
 ```
-wallust-kde palette --wallpaper <image> --light|--dark   # print palette + derived colors + roles
-wallust-kde apply --wallpaper <image> --light|--dark     # generate + apply
-wallust-kde apply --wallpaper <image> --light --dry-run  # print the .colors files
+huehub palette --wallpaper <image> --light|--dark   # print palette + derived colors + roles
+huehub apply --wallpaper <image> --light|--dark     # generate + apply
+huehub apply --wallpaper <image> --light --dry-run  # print the .colors files
 ```
 
 ## License
