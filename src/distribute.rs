@@ -62,11 +62,18 @@ pub fn apply_scheme(dir: &Path, light: bool) -> Result<()> {
     };
     for name in [second, first] {
         // plasma-apply-colorscheme is a Qt GUI app: without a display it
-        // cannot load a platform plugin and aborts (SIGABRT). It only
-        // applies the scheme (no window), so force the offscreen platform
-        // and never depend on WAYLAND_DISPLAY/DISPLAY being present.
-        let status = Command::new("plasma-apply-colorscheme")
-            .env("QT_QPA_PLATFORM", "offscreen")
+        // cannot load a platform plugin and aborts (SIGABRT). Normally
+        // there is a display, so let it use the session display; only
+        // force the offscreen platform when no display is present (and
+        // no platform override is set), e.g. when run from SSH.
+        let mut cmd = Command::new("plasma-apply-colorscheme");
+        if std::env::var_os("QT_QPA_PLATFORM").is_none()
+            && std::env::var_os("WAYLAND_DISPLAY").is_none()
+            && std::env::var_os("DISPLAY").is_none()
+        {
+            cmd.env("QT_QPA_PLATFORM", "offscreen");
+        }
+        let status = cmd
             .arg(dir.join(name))
             .status()
             .with_context(|| format!("failed to run plasma-apply-colorscheme on {name}"))?;
