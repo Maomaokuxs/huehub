@@ -43,19 +43,9 @@ impl Rgb {
         Some(Rgb { r, g, b })
     }
 
-    /// Lowercase `#rrggbb`, matching theme-sync.sh and the generated
-    /// `.colors` files.
+    /// Lowercase `#rrggbb`, matching theme-sync.sh.
     pub fn to_hex(&self) -> String {
         format!("#{:02x}{:02x}{:02x}", self.r, self.g, self.b)
-    }
-
-    /// `#aarrggbb` with full opacity, as used by the `[WM]` section.
-    pub fn to_argb_hex(&self) -> String {
-        format!("#ff{:02x}{:02x}{:02x}", self.r, self.g, self.b)
-    }
-
-    pub fn to_csv(&self) -> String {
-        format!("{},{},{}", self.r, self.g, self.b)
     }
 
     /// Per-channel `round(c1 * (1 - t) + c2 * t)`, Python `mix()` semantics.

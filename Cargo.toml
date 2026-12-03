@@ -2,7 +2,7 @@
 name = "huehub"
 version = "0.1.0"
 edition = "2024"
-description = "Color distribution hub: KDE Plasma color schemes from wallust/hellwal/static palettes"
+description = "Color palette extractor: palettes from wallust / hellwal / static files, printed as JSON"
 license = "GPL-3.0"
 
 [dependencies]

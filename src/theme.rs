@@ -16,35 +16,18 @@ pub struct Palette {
     pub foreground: Rgb,
     pub cursor: Rgb,
     pub colors: [Rgb; 16],
-    /// Original hex strings as read from the palette JSON (case preserved:
-    /// wallust writes UPPERCASE, hellwal/static may differ). The app
-    /// distributors use these so generated files match theme-sync.sh byte
-    /// for byte — the script passes palette hex through unchanged, while
-    /// derived (computed) colors are lowercase (Python `%02x`).
-    pub background_hex: String,
-    pub foreground_hex: String,
-    #[allow(dead_code)]
-    pub cursor_hex: String,
-    pub colors_hex: [String; 16],
 }
 
 impl Palette {
     /// Boost the saturation of a dynamically extracted palette (wallust /
-    /// hellwal). The hex strings are refreshed to the boosted values
-    /// (lowercase: these are computed colors now), so `hex_for` keeps
-    /// working — a boosted color no longer equals its raw backend string.
-    /// Static (hand-drawn) palettes are NOT boosted: the user chose those
-    /// colors deliberately. Called from `backends::load_palette`.
+    /// hellwal). Static (hand-drawn) palettes are NOT boosted: the user
+    /// chose those colors deliberately. Called from `backends::load_palette`.
     pub fn boost_saturation(&mut self) {
         self.background = self.background.boost_saturation();
-        self.background_hex = self.background.to_hex();
         self.foreground = self.foreground.boost_saturation();
-        self.foreground_hex = self.foreground.to_hex();
         self.cursor = self.cursor.boost_saturation();
-        self.cursor_hex = self.cursor.to_hex();
         for i in 0..16 {
             self.colors[i] = self.colors[i].boost_saturation();
-            self.colors_hex[i] = self.colors[i].to_hex();
         }
     }
 }
