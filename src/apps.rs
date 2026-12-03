@@ -385,13 +385,25 @@ fn kitty_bg(tc: &ThemeColors, pal: &Palette, light: bool, avg: Rgb) -> String {
     }
 }
 
-/// The kitty contrast guard, ported line by line from theme-sync.sh.
-/// Only darkens (never lightens); a color that cannot reach the floor
-/// by darkening ends at `darken(c, 0.995)` — the script's dark-mode
-/// behavior, preserved here.
+/// The kitty contrast guard, ported from theme-sync.sh and fixed for
+/// dark backgrounds. The script only darkened (never lightened): on a
+/// dark background darkening a mid-tone closes the gap, so the loop never
+/// reached the floor and fell back to near-black (cursor/color0/color3/
+/// color4/color5/color11 at #000000~#010001, palette floor 1.3:1).
+/// Now it tries darkening first (unchanged on light backgrounds), then
+/// lightening (mix toward white) for dark backgrounds. If neither reaches
+/// the floor, it keeps whichever end gives the higher contrast instead of
+/// forcing near-black. Both directions preserve hue; only lightness moves.
 fn darken(c: Rgb, t: f64) -> Rgb {
     let ch = |v: u8| -> u8 {
         round_half_even(v as f64 * (1.0 - t)).clamp(0, 255) as u8
+    };
+    Rgb::new(ch(c.r), ch(c.g), ch(c.b))
+}
+
+fn lighten(c: Rgb, t: f64) -> Rgb {
+    let ch = |v: u8| -> u8 {
+        round_half_even(v as f64 * (1.0 - t) + 255.0 * t).clamp(0, 255) as u8
     };
     Rgb::new(ch(c.r), ch(c.g), ch(c.b))
 }
@@ -409,12 +421,29 @@ fn guard(c: Rgb, bg: Rgb, floor: f64) -> (Rgb, f64, bool) {
             return (cand, r, true);
         }
     }
-    let cand = darken(c, 0.995);
-    (cand, cand.contrast_ratio(bg), true)
+    for i in 1..200 {
+        let t = i as f64 * 0.005;
+        let cand = lighten(c, t);
+        let r = cand.contrast_ratio(bg);
+        if r >= floor {
+            return (cand, r, true);
+        }
+    }
+    let dark = darken(c, 0.995);
+    let light = lighten(c, 0.995);
+    let rd = dark.contrast_ratio(bg);
+    let rl = light.contrast_ratio(bg);
+    if rl > rd {
+        (light, rl, true)
+    } else {
+        (dark, rd, true)
+    }
 }
 
-/// Kitty: `color-kitty.conf` + contrast guard. The guard rewrites the
-/// file in place (same line order) and appends the summary comment.
+/// Kitty: `color-kitty.conf` + contrast guard (darken on light
+/// backgrounds, lighten on dark backgrounds; see `guard`). The guard
+/// rewrites the file in place (same line order) and appends the summary
+/// comment.
 pub fn write_kitty(
     tc: &ThemeColors,
     pal: &Palette,
@@ -507,7 +536,7 @@ pub fn write_kitty(
         (mn, mx)
     };
     out.push(format!(
-        "# 对比度兜底：前景 {fg_r:.1}:1、调色板 {mn:.1}~{mx:.1}:1（只调看不清的色，保色相加深；浅底保留）"
+        "# 对比度兜底：前景 {fg_r:.1}:1、调色板 {mn:.1}~{mx:.1}:1（只调看不清的色，保色相；深底提亮、浅底压暗）"
     ));
     let mut content = out.join("\n");
     content.push('\n');
