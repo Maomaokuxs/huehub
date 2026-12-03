@@ -1,14 +1,14 @@
 //! Pluggable color-extraction backends. Every backend is an external
 //! command (or a plain file, for `static`) and returns the same [`Palette`]
 //! shape: the wallust/hellwal JSON shape (16 colors + background /
-//! foreground / cursor). The hub core only distributes; it never cares
-//! where the palette came from.
+//! foreground / cursor). The extractor only prints the palette; it never
+//! cares where the palette came from.
 //!
 //! Engine selection (same order as theme-sync.sh): explicit `--engine` >
 //! `THEME_ENGINE` env > `~/.config/by-mgr/theme-engine` > `wallust`.
 //! If the selected engine fails, the next one in the chain is tried
 //! (wallust, then hellwal); if none works, the command fails with a clear
-//! message instead of applying a stale scheme.
+//! message instead of printing a stale palette.
 //!
 //! Each backend runs as its own process, so the wallust CAM16-view bug
 //! (a process-global `OnceLock` that made the second `gen_colors` call in
@@ -78,7 +78,7 @@ pub fn resolve_engine(flag: Option<&str>) -> Result<Engine> {
 pub fn parse_palette_json(text: &str) -> Result<Palette> {
     let v: serde_json::Value =
         serde_json::from_str(text).context("palette JSON is not valid JSON")?;
-    let get = |path: &str| -> Result<(Rgb, String)> {
+    let get = |path: &str| -> Result<Rgb> {
         let mut cur = &v;
         for part in path.split('.') {
             cur = cur
@@ -88,32 +88,24 @@ pub fn parse_palette_json(text: &str) -> Result<Palette> {
         let s = cur
             .as_str()
             .with_context(|| format!("palette JSON key {path} is not a string"))?;
-        let rgb = Rgb::from_hex(s)
-            .with_context(|| format!("palette JSON key {path} is not a #rrggbb color: {s}"))?;
-        Ok((rgb, s.to_string()))
+        Rgb::from_hex(s)
+            .with_context(|| format!("palette JSON key {path} is not a #rrggbb color: {s}"))
     };
     let mut colors = [Rgb::new(0, 0, 0); 16];
-    let mut colors_hex: [String; 16] = Default::default();
     for i in 0..16 {
-        let (rgb, hex) = get(&format!("colors.color{i}"))?;
-        colors[i] = rgb;
-        colors_hex[i] = hex;
+        colors[i] = get(&format!("colors.color{i}"))?;
     }
-    let (cursor, cursor_hex) = match get("special.cursor") {
+    let cursor = match get("special.cursor") {
         Ok(v) => v,
         Err(_) => get("special.foreground")?,
     };
-    let (background, background_hex) = get("special.background")?;
-    let (foreground, foreground_hex) = get("special.foreground")?;
+    let background = get("special.background")?;
+    let foreground = get("special.foreground")?;
     Ok(Palette {
         background,
         foreground,
         cursor,
         colors,
-        background_hex,
-        foreground_hex,
-        cursor_hex,
-        colors_hex,
     })
 }
 
@@ -158,9 +150,9 @@ pub fn palette_json(pal: &Palette) -> String {
 /// with the template target redirected to a temp file, plus the
 /// templates dir. wallust's template output then lands in the temp
 /// file instead of the shared ~/.cache/by-mgr/wallust-palette.json,
-/// which the dark16 run used to overwrite after the light16 run
-/// (huehub apply computes both modes; the shared file ended up
-/// holding the dark palette in day mode).
+/// which a later run would overwrite: light and dark runs share the
+/// file, so without the sandbox it would end up holding whichever
+/// palette ran last.
 struct WallustSandbox {
     dir: PathBuf,
     json_path: PathBuf,
