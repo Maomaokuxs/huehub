@@ -24,6 +24,7 @@ use crate::theme::{Palette, ThemeColors};
 use anyhow::{Context, Result};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::os::unix::fs::FileTypeExt;
 use std::process::Command;
 
 /// Hex spelling: the raw string when the derived value equals the raw
@@ -564,6 +565,28 @@ fn cmd_ok(cmd: &mut Command) -> bool {
         .unwrap_or(false)
 }
 
+/// Kitty's remote-control socket(s) in /tmp: the exact `kitty` name, or
+/// `kitty-<pid>` when that path was already taken at startup. Plain
+/// `kitty @ load-config` cannot find them on its own: `kitty @` locates
+/// its instance by opening /dev/tty, which fails outside a terminal.
+fn kitty_sockets() -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    if let Ok(rd) = std::fs::read_dir("/tmp") {
+        for e in rd.flatten() {
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            if name == "kitty" || name.starts_with("kitty-") {
+                if let Ok(ft) = e.file_type() {
+                    if ft.is_socket() {
+                        out.push(e.path());
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Hot reload after all files are written (best effort, like the script):
 /// niri config, kitty, mako (only when mako holds the notification bus),
 /// waybar (touch style.css, only when waybar is the active bar).
@@ -579,11 +602,16 @@ fn reload() {
         .stderr(std::process::Stdio::null())
         .status();
     if cmd_ok(Command::new("pgrep").args(["-x", "kitty"])) {
-        let _ = Command::new("timeout")
-            .args(["5", "kitty", "@", "load-config"])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
+        // Target each socket explicitly: plain `kitty @ load-config`
+        // fails outside a terminal ("open /dev/tty: no such device").
+        for sock in kitty_sockets() {
+            let addr = format!("unix:{}", sock.display());
+            let _ = Command::new("timeout")
+                .args(["5", "kitty", "@", "--to", &addr, "load-config"])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+        }
     }
     let notif = Command::new("timeout")
         .args(["5", "busctl", "--user", "status", "org.freedesktop.Notifications"])
