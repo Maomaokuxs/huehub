@@ -189,13 +189,21 @@ fn load_resolved(resolved: &PaletteSource, light: bool) -> Result<(theme::Palett
 }
 
 /// The day derivation needs the image mean color (theme-sync.sh's
-/// AVGHEX). When the palette actually came from a static file there is
-/// no wallpaper: the palette's background is the anchor the day theme
-/// is built from.
+/// AVGHEX). When the caller passes an explicit wallpaper, its mean is
+/// used even for a static/selected palette: the palette file overrides
+/// the palette, not the mean (old apply did the same — its
+/// mode_palette_or_extract returned the configured engine, and
+/// source.wallpaper was always passed, so avg was always the wallpaper
+/// mean). Only when no wallpaper is given does a static palette fall
+/// back to its own background as the anchor (the default-palette case,
+/// where theme-sync.sh passes no --wallpaper).
 fn average_for(engine: Engine, image: Option<&Path>, pal: &theme::Palette) -> Result<Rgb> {
+    if let Some(img) = image {
+        return theme::average_color(img);
+    }
     match engine {
         Engine::Static => Ok(pal.background),
-        _ => theme::average_color(image.context("no wallpaper for average color")?),
+        _ => anyhow::bail!("no wallpaper for average color"),
     }
 }
 
