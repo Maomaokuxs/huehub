@@ -120,9 +120,12 @@ fn main() -> Result<()> {
                 obj.insert(
                     name.to_string(),
                     serde_json::json!({
-                        "background": p.background.to_hex(),
-                        "foreground": p.foreground.to_hex(),
                         "colors": colors,
+                        "special": {
+                            "background": p.background.to_hex(),
+                            "foreground": p.foreground.to_hex(),
+                            "cursor": p.cursor.to_hex(),
+                        },
                     }),
                 );
             }
