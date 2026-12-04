@@ -75,6 +75,57 @@ pub fn average_color(image: &Path) -> Result<Rgb> {
     Ok(Rgb::new((r / n) as u8, (g / n) as u8, (b / n) as u8))
 }
 
+/// Four theme colors straight from the image: split it into a 2x2 grid
+/// (top-left, top-right, bottom-left, bottom-right) and take the mean
+/// color of each quadrant. Pure arithmetic on pixel coordinates — the
+/// image is never cut into separate files. No palette engine involved,
+/// so the four colors do not depend on wallust/hellwal at all.
+pub fn quadrant_colors(image: &Path) -> Result<[Rgb; 4]> {
+    let img = image::ImageReader::open(image)
+        .context("cannot open wallpaper")?
+        .with_guessed_format()
+        .context("cannot guess wallpaper format")?
+        .decode()
+        .context("cannot decode wallpaper")?;
+    let (true_w, true_h) = img.dimensions();
+    let (w, h) = if true_w >= 1024 || true_h >= 1024 {
+        (true_w / 2, true_h / 2)
+    } else {
+        (true_w, true_h)
+    };
+    let rgb = img
+        .resize(w, h, image::imageops::FilterType::Gaussian)
+        .into_rgb8();
+    let mut out = [Rgb::new(0, 0, 0); 4];
+    // Quadrant bounds: [x0, y0, x1, y1] in the resized image.
+    let hw = w / 2;
+    let hh = h / 2;
+    let bounds = [
+        (0, 0, hw, hh),     // top-left
+        (hw, 0, w, hh),     // top-right
+        (0, hh, hw, h),     // bottom-left
+        (hw, hh, w, h),     // bottom-right
+    ];
+    for (i, (x0, y0, x1, y1)) in bounds.iter().enumerate() {
+        let mut r: u64 = 0;
+        let mut g: u64 = 0;
+        let mut b: u64 = 0;
+        let mut n: u64 = 0;
+        for y in *y0..*y1 {
+            for x in *x0..*x1 {
+                let px = rgb.get_pixel(x, y);
+                r += px[0] as u64;
+                g += px[1] as u64;
+                b += px[2] as u64;
+                n += 1;
+            }
+        }
+        anyhow::ensure!(n > 0, "quadrant {i} has no pixels");
+        out[i] = Rgb::new((r / n) as u8, (g / n) as u8, (b / n) as u8);
+    }
+    Ok(out)
+}
+
 /// Day branch: light background from the image mean (85% white), foreground
 /// from the same hue at lightness 0.15, accent = color5, muted = 50% mix
 /// of accent and background, then the contrast guard.

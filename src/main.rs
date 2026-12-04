@@ -47,6 +47,14 @@ struct Source {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Four colors from the image itself: split it into 2x2 quadrants
+    /// and print the mean color of each (top-left, top-right,
+    /// bottom-left, bottom-right). No palette engine involved.
+    Quadrant {
+        /// Wallpaper image to sample
+        #[arg(long)]
+        wallpaper: PathBuf,
+    },
     /// Print the palette and the derived theme colors (no writes)
     Palette {
         #[command(flatten)]
@@ -67,6 +75,21 @@ enum Command {
 fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
+        Command::Quadrant { wallpaper } => {
+            let qs = crate::theme::quadrant_colors(&wallpaper)?;
+            let hex: Vec<String> = qs.iter().map(|c| c.to_hex()).collect();
+            println!(
+                "{}",
+                serde_json::json!({
+                    "quadrants": hex,
+                    "top_left": hex[0],
+                    "top_right": hex[1],
+                    "bottom_left": hex[2],
+                    "bottom_right": hex[3],
+                })
+            );
+            Ok(())
+        }
         Command::Palette {
             source,
             mode,
