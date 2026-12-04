@@ -273,6 +273,71 @@ fn hellwal_once(image: &Path, light: bool) -> Result<Palette> {
     parse_palette_json(&text).context("hellwal palette JSON is invalid")
 }
 
+/// Four palettes from one image: split it into a 2x2 grid (top-left,
+/// top-right, bottom-left, bottom-right) and run the engine on each
+/// quadrant as if it were its own image, so every region contributes
+/// its own 16 colors instead of one region dominating the whole-image
+/// palette. The split is computed from pixel coordinates; each quadrant
+/// is written to a throwaway temp file only to feed the external
+/// extractor, then deleted — no four image files are left behind.
+pub fn quadrant_palettes(
+    engine: Engine,
+    image: &Path,
+    light: bool,
+    cfg: &crate::config::SaturationConfig,
+) -> Result<[Palette; 4]> {
+    use image::GenericImageView;
+    let img = image::ImageReader::open(image)
+        .context("cannot open wallpaper")?
+        .with_guessed_format()
+        .context("cannot guess wallpaper format")?
+        .decode()
+        .context("cannot decode wallpaper")?;
+    let (true_w, true_h) = img.dimensions();
+    let (w, h) = if true_w >= 1024 || true_h >= 1024 {
+        (true_w / 2, true_h / 2)
+    } else {
+        (true_w, true_h)
+    };
+    let rgb = img
+        .resize(w, h, image::imageops::FilterType::Gaussian)
+        .into_rgb8();
+    let hw = w / 2;
+    let hh = h / 2;
+    let bounds = [
+        (0, 0, hw, hh),
+        (hw, 0, w, hh),
+        (0, hh, hw, h),
+        (hw, hh, w, h),
+    ];
+    let pid = std::process::id();
+    let mut out: [Option<Palette>; 4] = [None, None, None, None];
+    for (i, (x0, y0, x1, y1)) in bounds.iter().enumerate() {
+        let tmp = std::env::temp_dir().join(format!("huehub-quad-{pid}-{i}.png"));
+        let crop = image::imageops::crop_imm(&rgb, *x0, *y0, x1 - x0, y1 - y0).to_image();
+        crop
+            .save(&tmp)
+            .with_context(|| format!("cannot write quadrant {i} temp image"))?;
+        let pal = (|| -> Result<Palette> {
+            let mut p = match engine {
+                Engine::Wallust => wallust_palette(&tmp, light)?,
+                Engine::Hellwal => hellwal_palette(&tmp, light)?,
+                Engine::Static => anyhow::bail!("quadrant palettes need wallust or hellwal, not static"),
+            };
+            p.boost_saturation(cfg);
+            Ok(p)
+        })();
+        let _ = std::fs::remove_file(&tmp);
+        out[i] = Some(pal?);
+    }
+    Ok([
+        out[0].take().unwrap(),
+        out[1].take().unwrap(),
+        out[2].take().unwrap(),
+        out[3].take().unwrap(),
+    ])
+}
+
 /// theme-sync.sh's thumbnail (~/.cache/by-mgr/work-small.png) is only
 /// reusable when its id file matches the requested image. The id is
 /// `stat -c '%d-%i-%s-%Y'` (device-inode-size-mtime).

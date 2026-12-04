@@ -55,6 +55,25 @@ enum Command {
         #[arg(long)]
         wallpaper: PathBuf,
     },
+    /// Four palettes from one image: each quadrant is treated as its own
+    /// image and run through the engine (16 colors each), so the script
+    /// can pick theme colors from all four regions instead of one
+    /// whole-image palette.
+    QuadrantPalette {
+        /// Wallpaper image to sample
+        #[arg(long)]
+        wallpaper: PathBuf,
+        /// Extractor engine: wallust | hellwal.
+        /// Overrides THEME_ENGINE and ~/.config/by-mgr/theme-engine.
+        #[arg(long)]
+        engine: Option<String>,
+        /// Daytime: light palette, day derivation
+        #[arg(long)]
+        light: bool,
+        /// Nighttime: dark palette, night derivation
+        #[arg(long)]
+        dark: bool,
+    },
     /// Print the palette and the derived theme colors (no writes)
     Palette {
         #[command(flatten)]
@@ -75,6 +94,35 @@ enum Command {
 fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
+        Command::QuadrantPalette {
+            wallpaper,
+            engine,
+            light,
+            dark,
+        } => {
+            let eng = crate::backends::resolve_engine(engine.as_deref())?;
+            let cfg = crate::config::load_saturation();
+            let pals = crate::backends::quadrant_palettes(eng, &wallpaper, light || !dark, &cfg)?;
+            let names = ["top_left", "top_right", "bottom_left", "bottom_right"];
+            let mut obj = serde_json::Map::new();
+            for (i, name) in names.iter().enumerate() {
+                let p = &pals[i];
+                let mut colors = serde_json::Map::new();
+                for (j, c) in p.colors.iter().enumerate() {
+                    colors.insert(format!("color{j}"), serde_json::Value::String(c.to_hex()));
+                }
+                obj.insert(
+                    name.to_string(),
+                    serde_json::json!({
+                        "background": p.background.to_hex(),
+                        "foreground": p.foreground.to_hex(),
+                        "colors": colors,
+                    }),
+                );
+            }
+            println!("{}", serde_json::Value::Object(obj));
+            Ok(())
+        }
         Command::Quadrant { wallpaper } => {
             let qs = crate::theme::quadrant_colors(&wallpaper)?;
             let hex: Vec<String> = qs.iter().map(|c| c.to_hex()).collect();
