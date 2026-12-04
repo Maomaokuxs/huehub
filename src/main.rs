@@ -88,6 +88,12 @@ enum Command {
         /// {"bg","fg","accent","muted"} (theme-sync.sh --preview)
         #[arg(long)]
         theme_json: bool,
+        /// Derive bg/fg/accent/muted from the four quadrant palettes
+        /// (each quadrant run through the engine like its own image),
+        /// using the same picking rules as the single-palette derivation.
+        /// The 16 colors still come from the whole-wallpaper palette.
+        #[arg(long)]
+        quadrant_theme: bool,
     },
 }
 
@@ -143,12 +149,13 @@ fn main() -> Result<()> {
             mode,
             json,
             theme_json,
+            quadrant_theme,
         } => {
             let resolved = resolve_palette_source(&source)?;
             if json {
                 cmd_palette_json(&resolved, mode.light)
             } else {
-                cmd_palette(&resolved, mode.light, theme_json)
+                cmd_palette(&resolved, mode.light, theme_json, quadrant_theme)
             }
         }
     }
@@ -316,7 +323,12 @@ fn print_palette(
     Ok(tc)
 }
 
-fn cmd_palette(resolved: &PaletteSource, light: bool, theme_json: bool) -> Result<()> {
+fn cmd_palette(
+    resolved: &PaletteSource,
+    light: bool,
+    theme_json: bool,
+    quadrant_theme: bool,
+) -> Result<()> {
     let sat_cfg = config::load_saturation();
     let (pal, actual) = load_resolved(resolved, light, &sat_cfg)?;
     let wallpaper = match resolved {
@@ -325,7 +337,23 @@ fn cmd_palette(resolved: &PaletteSource, light: bool, theme_json: bool) -> Resul
     };
     let avg = average_for(actual, wallpaper, &pal)?;
     if theme_json {
-        let tc = if light {
+        let tc = if quadrant_theme {
+            let wp = wallpaper.context(
+                "--quadrant-theme needs --wallpaper (the four quadrants are cut from it)",
+            )?;
+            let eng = match resolved {
+                PaletteSource::Extract { engine, .. } => *engine,
+                PaletteSource::File(_) => anyhow::bail!(
+                    "--quadrant-theme needs an engine (wallust/hellwal), not a palette file"
+                ),
+            };
+            let pals = backends::quadrant_palettes(eng, wp, light, &sat_cfg)?;
+            if light {
+                theme::derive_day_from_quadrants(&pals, avg, &sat_cfg)
+            } else {
+                theme::derive_night_from_quadrants(&pals, &sat_cfg)
+            }
+        } else if light {
             theme::derive_day(&pal, avg, &sat_cfg)
         } else {
             theme::derive_night(&pal, &sat_cfg)

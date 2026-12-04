@@ -152,6 +152,97 @@ pub fn derive_day(p: &Palette, avg: Rgb, cfg: &crate::config::SaturationConfig) 
     }
 }
 
+/// Pick the most saturated color at a fixed index across the four
+/// quadrant palettes (the same index the single-palette derivation uses,
+/// just four candidates instead of one).
+fn most_saturated_at(pals: &[Palette; 4], idx: usize) -> Rgb {
+    let mut best = pals[0].colors[idx];
+    let mut best_s = best.to_hls().2;
+    for p in &pals[1..] {
+        let c = p.colors[idx];
+        let (_, _, s) = c.to_hls();
+        if s > best_s {
+            best = c;
+            best_s = s;
+        }
+    }
+    best
+}
+
+/// Night branch from four quadrant palettes: same rules as
+/// [`derive_night`], but each role picks the best candidate across the
+/// four palettes — bg is the darkest background, fg the foreground with
+/// the best contrast to it, accent the most saturated color4, muted the
+/// most saturated color8. The whole-wallpaper palette is still the
+/// source of the 16 colors; only bg/fg/accent/muted come from quadrants.
+pub fn derive_night_from_quadrants(
+    pals: &[Palette; 4],
+    cfg: &crate::config::SaturationConfig,
+) -> ThemeColors {
+    let mut bg = pals
+        .iter()
+        .map(|p| p.background)
+        .min_by(|a, b| a.luminance().partial_cmp(&b.luminance()).unwrap())
+        .unwrap();
+    let mut fg = pals
+        .iter()
+        .map(|p| p.foreground)
+        .max_by(|a, b| {
+            bg.contrast_ratio(*a)
+                .partial_cmp(&bg.contrast_ratio(*b))
+                .unwrap()
+        })
+        .unwrap();
+    if bg.luminance() > 0.22 {
+        bg = bg.mix(Rgb::from_hex("#101216").unwrap(), 0.78);
+    }
+    if bg.contrast_ratio(fg) < 4.5 {
+        fg = if bg.luminance() < 0.4 {
+            Rgb::from_hex("#f5f5f5").unwrap()
+        } else {
+            Rgb::from_hex("#1a1a1a").unwrap()
+        };
+    }
+    let accent = most_saturated_at(pals, 4);
+    let muted = most_saturated_at(pals, 8);
+    let (accent, muted) = contrast_guard(bg, fg, accent, muted, true);
+    let accent = accent.boost_saturation(cfg);
+    let muted = muted.boost_saturation(cfg);
+    ThemeColors {
+        bg,
+        fg,
+        accent,
+        muted,
+    }
+}
+
+/// Day branch from four quadrant palettes: bg/fg still come from the
+/// image mean (same as [`derive_day`]); accent is the most saturated
+/// color5 across the four palettes, muted is accent mixed halfway to bg.
+pub fn derive_day_from_quadrants(
+    pals: &[Palette; 4],
+    avg: Rgb,
+    cfg: &crate::config::SaturationConfig,
+) -> ThemeColors {
+    let ch = |c: u8| -> u8 {
+        round_half_even(c as f64 * 0.15 + 255.0 * 0.85).clamp(0, 255) as u8
+    };
+    let bg = Rgb::new(ch(avg.r), ch(avg.g), ch(avg.b));
+    let (h, _l, s) = avg.to_hls();
+    let fg = Rgb::from_hls(h, 0.15, s.min(0.5));
+    let accent = most_saturated_at(pals, 5);
+    let muted = accent.mix(bg, 0.5);
+    let (accent, muted) = contrast_guard(bg, fg, accent, muted, false);
+    let accent = accent.boost_saturation(cfg);
+    let muted = muted.boost_saturation(cfg);
+    ThemeColors {
+        bg,
+        fg,
+        accent,
+        muted,
+    }
+}
+
 /// Night branch: darken the palette background if too bright, ensure the
 /// foreground has 4.5:1 contrast, accent = color4, muted = color8, then
 /// the contrast guard.
