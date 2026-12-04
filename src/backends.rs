@@ -50,7 +50,8 @@ impl Engine {
     }
 }
 
-/// Resolve the engine: explicit flag > THEME_ENGINE env > config file > wallust.
+/// Resolve the engine: explicit flag > THEME_ENGINE env > by-mgr
+/// theme-engine file > huehub config.toml `engine` > wallust.
 pub fn resolve_engine(flag: Option<&str>) -> Result<Engine> {
     if let Some(f) = flag {
         return Engine::parse(f);
@@ -67,6 +68,9 @@ pub fn resolve_engine(flag: Option<&str>) -> Result<Engine> {
                 return Engine::parse(&text);
             }
         }
+    }
+    if let Some(engine) = crate::config::load_engine() {
+        return Ok(engine);
     }
     Ok(Engine::Wallust)
 }
