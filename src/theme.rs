@@ -22,12 +22,12 @@ impl Palette {
     /// Boost the saturation of a dynamically extracted palette (wallust /
     /// hellwal). Static (hand-drawn) palettes are NOT boosted: the user
     /// chose those colors deliberately. Called from `backends::load_palette`.
-    pub fn boost_saturation(&mut self) {
-        self.background = self.background.boost_saturation();
-        self.foreground = self.foreground.boost_saturation();
-        self.cursor = self.cursor.boost_saturation();
+    pub fn boost_saturation(&mut self, cfg: &crate::config::SaturationConfig) {
+        self.background = self.background.boost_saturation(cfg);
+        self.foreground = self.foreground.boost_saturation(cfg);
+        self.cursor = self.cursor.boost_saturation(cfg);
         for i in 0..16 {
-            self.colors[i] = self.colors[i].boost_saturation();
+            self.colors[i] = self.colors[i].boost_saturation(cfg);
         }
     }
 }
@@ -78,7 +78,7 @@ pub fn average_color(image: &Path) -> Result<Rgb> {
 /// Day branch: light background from the image mean (85% white), foreground
 /// from the same hue at lightness 0.15, accent = color5, muted = 50% mix
 /// of accent and background, then the contrast guard.
-pub fn derive_day(p: &Palette, avg: Rgb) -> ThemeColors {
+pub fn derive_day(p: &Palette, avg: Rgb, cfg: &crate::config::SaturationConfig) -> ThemeColors {
     let ch = |c: u8| -> u8 {
         round_half_even(c as f64 * 0.15 + 255.0 * 0.85).clamp(0, 255) as u8
     };
@@ -91,8 +91,8 @@ pub fn derive_day(p: &Palette, avg: Rgb) -> ThemeColors {
     // The guard mixes toward fg/bg for contrast, which washes the
     // vividness out; restore it (lightness preserved, so the contrast
     // the guard ensured stays roughly the same).
-    let accent = accent.boost_saturation();
-    let muted = muted.boost_saturation();
+    let accent = accent.boost_saturation(cfg);
+    let muted = muted.boost_saturation(cfg);
     ThemeColors {
         bg,
         fg,
@@ -104,7 +104,7 @@ pub fn derive_day(p: &Palette, avg: Rgb) -> ThemeColors {
 /// Night branch: darken the palette background if too bright, ensure the
 /// foreground has 4.5:1 contrast, accent = color4, muted = color8, then
 /// the contrast guard.
-pub fn derive_night(p: &Palette) -> ThemeColors {
+pub fn derive_night(p: &Palette, cfg: &crate::config::SaturationConfig) -> ThemeColors {
     let mut bg = p.background;
     let mut fg = p.foreground;
     if bg.luminance() > 0.22 {
@@ -123,8 +123,8 @@ pub fn derive_night(p: &Palette) -> ThemeColors {
     // The guard mixes toward fg/bg for contrast, which washes the
     // vividness out; restore it (lightness preserved, so the contrast
     // the guard ensured stays roughly the same).
-    let accent = accent.boost_saturation();
-    let muted = muted.boost_saturation();
+    let accent = accent.boost_saturation(cfg);
+    let muted = muted.boost_saturation(cfg);
     ThemeColors {
         bg,
         fg,

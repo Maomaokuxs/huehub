@@ -357,6 +357,7 @@ pub fn load_palette(
     image: Option<&Path>,
     palette_file: Option<&Path>,
     light: bool,
+    cfg: &crate::config::SaturationConfig,
 ) -> Result<(Palette, Engine)> {
     let mut chain = vec![engine];
     if engine != Engine::Wallust {
@@ -391,7 +392,7 @@ pub fn load_palette(
                     );
                 }
                 if cand != Engine::Static {
-                    p.boost_saturation();
+                    p.boost_saturation(cfg);
                 }
                 return Ok((p, cand));
             }

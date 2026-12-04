@@ -1,5 +1,6 @@
 mod backends;
 mod color;
+mod config;
 mod theme;
 
 use anyhow::{Context, Result};
@@ -151,7 +152,11 @@ fn resolve_palette_source(source: &Source) -> Result<PaletteSource> {
     Ok(extract())
 }
 
-fn load_resolved(resolved: &PaletteSource, light: bool) -> Result<(theme::Palette, Engine)> {
+fn load_resolved(
+    resolved: &PaletteSource,
+    light: bool,
+    cfg: &config::SaturationConfig,
+) -> Result<(theme::Palette, Engine)> {
     match resolved {
         PaletteSource::File(f) => {
             let text = std::fs::read_to_string(f)
@@ -183,6 +188,7 @@ fn load_resolved(resolved: &PaletteSource, light: bool) -> Result<(theme::Palett
                 wallpaper.as_deref(),
                 palette_file.as_deref(),
                 light,
+                cfg,
             )
         }
     }
@@ -207,11 +213,17 @@ fn average_for(engine: Engine, image: Option<&Path>, pal: &theme::Palette) -> Re
     }
 }
 
-fn print_palette(source: &Path, pal: &theme::Palette, avg: Rgb, light: bool) -> Result<theme::ThemeColors> {
+fn print_palette(
+    source: &Path,
+    pal: &theme::Palette,
+    avg: Rgb,
+    light: bool,
+    cfg: &config::SaturationConfig,
+) -> Result<theme::ThemeColors> {
     let tc = if light {
-        theme::derive_day(pal, avg)
+        theme::derive_day(pal, avg, cfg)
     } else {
-        theme::derive_night(pal)
+        theme::derive_night(pal, cfg)
     };
     println!("source: {}", source.display());
     println!(
@@ -234,7 +246,8 @@ fn print_palette(source: &Path, pal: &theme::Palette, avg: Rgb, light: bool) -> 
 }
 
 fn cmd_palette(resolved: &PaletteSource, light: bool, theme_json: bool) -> Result<()> {
-    let (pal, actual) = load_resolved(resolved, light)?;
+    let sat_cfg = config::load_saturation();
+    let (pal, actual) = load_resolved(resolved, light, &sat_cfg)?;
     let wallpaper = match resolved {
         PaletteSource::Extract { wallpaper, .. } => wallpaper.as_deref(),
         PaletteSource::File(_) => None,
@@ -242,9 +255,9 @@ fn cmd_palette(resolved: &PaletteSource, light: bool, theme_json: bool) -> Resul
     let avg = average_for(actual, wallpaper, &pal)?;
     if theme_json {
         let tc = if light {
-            theme::derive_day(&pal, avg)
+            theme::derive_day(&pal, avg, &sat_cfg)
         } else {
-            theme::derive_night(&pal)
+            theme::derive_night(&pal, &sat_cfg)
         };
         println!(
             "{{\"bg\":\"{}\",\"fg\":\"{}\",\"accent\":\"{}\",\"muted\":\"{}\"}}",
@@ -264,12 +277,13 @@ fn cmd_palette(resolved: &PaletteSource, light: bool, theme_json: bool) -> Resul
         PaletteSource::File(f) => Some(f.as_path()),
     }
     .context("no source path to show")?;
-    let _tc = print_palette(shown, &pal, avg, light)?;
+    let _tc = print_palette(shown, &pal, avg, light, &sat_cfg)?;
     Ok(())
 }
 
 fn cmd_palette_json(resolved: &PaletteSource, light: bool) -> Result<()> {
-    let (pal, _) = load_resolved(resolved, light)?;
+    let sat_cfg = config::load_saturation();
+    let (pal, _) = load_resolved(resolved, light, &sat_cfg)?;
     println!("{}", backends::palette_json(&pal));
     Ok(())
 }
