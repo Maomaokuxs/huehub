@@ -37,7 +37,7 @@ struct Source {
     #[arg(long)]
     wallpaper: Option<PathBuf>,
     /// Extractor engine: wallust | hellwal | static.
-    /// Overrides THEME_ENGINE and ~/.config/by-mgr/theme-engine.
+    /// Overrides THEME_ENGINE and config.toml `engine`.
     #[arg(long)]
     engine: Option<String>,
     /// Palette JSON file (static engine; implies --engine static)
@@ -64,7 +64,7 @@ enum Command {
         #[arg(long)]
         wallpaper: PathBuf,
         /// Extractor engine: wallust | hellwal.
-        /// Overrides THEME_ENGINE and ~/.config/by-mgr/theme-engine.
+        /// Overrides THEME_ENGINE and config.toml `engine`.
         #[arg(long)]
         engine: Option<String>,
         /// Daytime: light palette, day derivation

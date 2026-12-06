@@ -4,8 +4,8 @@
 //! foreground / cursor). The extractor only prints the palette; it never
 //! cares where the palette came from.
 //!
-//! Engine selection (same order as theme-sync.sh): explicit `--engine` >
-//! `THEME_ENGINE` env > `~/.config/by-mgr/theme-engine` > `wallust`.
+//! Engine selection: explicit `--engine` > `THEME_ENGINE` env >
+//! huehub config.toml `engine` > `hellwal` (default).
 //! If the selected engine fails, the next one in the chain is tried
 //! (wallust, then hellwal); if none works, the command fails with a clear
 //! message instead of printing a stale palette.
@@ -43,15 +43,15 @@ impl Engine {
             "hellwal" => Ok(Engine::Hellwal),
             "static" => Ok(Engine::Static),
             "off" => anyhow::bail!(
-                "engine is off (~/.config/by-mgr/theme-engine=off); nothing to do"
+                "engine is off (config.toml engine=\"off\" or THEME_ENGINE=off); nothing to do"
             ),
             other => anyhow::bail!("unknown engine {other:?} (expected wallust, hellwal or static)"),
         }
     }
 }
 
-/// Resolve the engine: explicit flag > THEME_ENGINE env > by-mgr
-/// theme-engine file > huehub config.toml `engine` > wallust.
+/// Resolve the engine: explicit flag > THEME_ENGINE env > huehub
+/// config.toml `engine` > hellwal (default).
 pub fn resolve_engine(flag: Option<&str>) -> Result<Engine> {
     if let Some(f) = flag {
         return Engine::parse(f);
@@ -61,18 +61,10 @@ pub fn resolve_engine(flag: Option<&str>) -> Result<Engine> {
             return Engine::parse(&env);
         }
     }
-    if let Some(home) = dirs::home_dir() {
-        let conf = home.join(".config/by-mgr/theme-engine");
-        if let Ok(text) = std::fs::read_to_string(&conf) {
-            if !text.trim().is_empty() {
-                return Engine::parse(&text);
-            }
-        }
-    }
     if let Some(engine) = crate::config::load_engine() {
         return Ok(engine);
     }
-    Ok(Engine::Wallust)
+    Ok(Engine::Hellwal)
 }
 
 /// Parse the wallust/hellwal JSON palette shape:
