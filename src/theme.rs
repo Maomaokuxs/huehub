@@ -30,6 +30,22 @@ impl Palette {
             self.colors[i] = self.colors[i].boost_saturation(cfg);
         }
     }
+
+    /// Per-engine fine tuning (`[tune.<engine>]`): every color of the
+    /// palette through the same HLS transform, so the palette and the
+    /// theme colors derived from it shift together. An identity tune is
+    /// a no-op (see `Rgb::tune`).
+    pub fn tune(&mut self, tune: &crate::config::Tune) {
+        if tune.is_identity() {
+            return;
+        }
+        self.background = self.background.tune(tune);
+        self.foreground = self.foreground.tune(tune);
+        self.cursor = self.cursor.tune(tune);
+        for i in 0..16 {
+            self.colors[i] = self.colors[i].tune(tune);
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -38,6 +54,22 @@ pub struct ThemeColors {
     pub fg: Rgb,
     pub accent: Rgb,
     pub muted: Rgb,
+}
+
+impl ThemeColors {
+    /// Per-engine fine tuning (`[tune.<engine>]`): the four theme colors
+    /// through the same HLS transform as the palette. MD3 needs this —
+    /// its theme colors come straight from the scheme, not from the
+    /// palette, so tuning the palette alone would leave them behind.
+    pub fn tune(&mut self, tune: &crate::config::Tune) {
+        if tune.is_identity() {
+            return;
+        }
+        self.bg = self.bg.tune(tune);
+        self.fg = self.fg.tune(tune);
+        self.accent = self.accent.tune(tune);
+        self.muted = self.muted.tune(tune);
+    }
 }
 
 /// Mean color of the image (theme-sync.sh's AVGHEX): the same computation
