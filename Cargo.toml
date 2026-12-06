@@ -2,7 +2,7 @@
 name = "huehub"
 version = "0.1.0"
 edition = "2024"
-description = "Color palette extractor: palettes from wallust / hellwal / static files, printed as JSON"
+description = "Color palette extractor: palettes from wallust / hellwal / md3 / static files, printed as JSON"
 license = "GPL-3.0"
 
 [dependencies]
@@ -12,4 +12,12 @@ dirs = "7"
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
-image = "0.25"
+# png/jpeg/webp only: the default formats pull in ravif/rav1e (AV1
+# encoder), exr, gif, tiff and more that a wallpaper never needs.
+# webp stays because it is a real wallpaper format and average_color
+# decodes it natively today; avif is not kept (hellwal already treats
+# avif as undecodable and falls back to ffmpeg).
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+# MD3 backend: Material Color Utilities (2021 classic via
+# CorePalette::of). Apache-2.0, compatible with huehub's GPL-3.0.
+mcu-material-color = "0.2.3"
