@@ -280,8 +280,10 @@ fn hellwal_once(image: &Path, light: bool) -> Result<Palette> {
 /// quadrant as if it were its own image, so every region contributes
 /// its own 16 colors instead of one region dominating the whole-image
 /// palette. The split is computed from pixel coordinates; each quadrant
-/// is written to a throwaway temp file only to feed the external
-/// extractor, then deleted — no four image files are left behind.
+/// is written to a throwaway temp file only to feed the extractor, then
+/// deleted — no four image files are left behind. md3 runs in-process
+/// on the quadrant temp file, exactly like the whole-image path
+/// (its own seed and 16 colors per quadrant).
 pub fn quadrant_palettes(
     engine: Engine,
     image: &Path,
@@ -325,9 +327,14 @@ pub fn quadrant_palettes(
                 Engine::Wallust => wallust_palette(&tmp, light)?,
                 Engine::Hellwal => hellwal_palette(&tmp, light)?,
                 Engine::Static => anyhow::bail!("quadrant palettes need wallust or hellwal, not static"),
-                Engine::Md3 => anyhow::bail!("quadrant palettes need wallust or hellwal, not md3"),
+                Engine::Md3 => md3_extract(&tmp, light).map(|(p, _)| p)?,
             };
-            p.boost_saturation(cfg);
+            // MD3 is a deterministic scheme (like a hand-drawn static
+            // palette): its tones are the output, not a fuzzy guess to be
+            // boosted — same as the single-palette path in load_palette.
+            if engine != Engine::Md3 {
+                p.boost_saturation(cfg);
+            }
             Ok(p)
         })();
         let _ = std::fs::remove_file(&tmp);
