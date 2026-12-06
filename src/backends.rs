@@ -315,6 +315,7 @@ pub fn quadrant_palettes(
         (hw, hh, w, h),
     ];
     let pid = std::process::id();
+    let tune = crate::config::load_tune(engine);
     let mut out: [Option<Palette>; 4] = [None, None, None, None];
     for (i, (x0, y0, x1, y1)) in bounds.iter().enumerate() {
         let tmp = std::env::temp_dir().join(format!("huehub-quad-{pid}-{i}.png"));
@@ -335,6 +336,10 @@ pub fn quadrant_palettes(
             if engine != Engine::Md3 {
                 p.boost_saturation(cfg);
             }
+            // Per-engine fine tuning: each quadrant palette is tuned
+            // before the picking rules run, so --quadrant-theme picks
+            // from tuned colors.
+            p.tune(&tune);
             Ok(p)
         })();
         let _ = std::fs::remove_file(&tmp);
@@ -587,7 +592,7 @@ pub fn load_palette(
             },
         };
         match attempt {
-            Ok((mut p, md3_theme)) => {
+            Ok((mut p, mut md3_theme)) => {
                 if cand != engine {
                     eprintln!(
                         "huehub: {} failed, fell back to {}",
@@ -600,6 +605,17 @@ pub fn load_palette(
                 // be boosted. Static is likewise used verbatim.
                 if cand != Engine::Static && cand != Engine::Md3 {
                     p.boost_saturation(cfg);
+                }
+                // Per-engine fine tuning ([tune.<engine>]): the palette
+                // and, for md3, the scheme theme colors too — md3's theme
+                // colors come straight from the scheme, not the palette,
+                // so tuning the palette alone would leave them behind.
+                // The tune follows the engine that actually produced the
+                // palette (a fallback engine gets its own tune).
+                let tune = crate::config::load_tune(cand);
+                p.tune(&tune);
+                if let Some(t) = md3_theme.as_mut() {
+                    t.tune(&tune);
                 }
                 return Ok((p, cand, md3_theme));
             }
