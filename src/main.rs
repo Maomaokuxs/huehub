@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 #[command(
     name = "huehub",
     version,
-    about = "Color palette extractor: palettes from wallust / hellwal / static files, printed as JSON (distribution lives in theme-sync.sh)"
+    about = "Color palette extractor: palettes from wallust / hellwal / md3 / static files, printed as JSON (distribution lives in theme-sync.sh)"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -33,10 +33,10 @@ struct Mode {
 
 #[derive(Args)]
 struct Source {
-    /// Wallpaper image (wallust / hellwal engines)
+    /// Wallpaper image (wallust / hellwal / md3 engines)
     #[arg(long)]
     wallpaper: Option<PathBuf>,
-    /// Extractor engine: wallust | hellwal | static.
+    /// Extractor engine: wallust | hellwal | md3 | static.
     /// Overrides THEME_ENGINE and config.toml `engine`.
     #[arg(long)]
     engine: Option<String>,
@@ -237,12 +237,12 @@ fn load_resolved(
     resolved: &PaletteSource,
     light: bool,
     cfg: &config::SaturationConfig,
-) -> Result<(theme::Palette, Engine)> {
+) -> Result<(theme::Palette, Engine, Option<theme::ThemeColors>)> {
     match resolved {
         PaletteSource::File(f) => {
             let text = std::fs::read_to_string(f)
                 .with_context(|| format!("cannot read palette file {}", f.display()))?;
-            Ok((backends::parse_palette_json(&text)?, Engine::Static))
+            Ok((backends::parse_palette_json(&text)?, Engine::Static, None))
         }
         PaletteSource::Extract {
             engine,
@@ -299,13 +299,8 @@ fn print_palette(
     pal: &theme::Palette,
     avg: Rgb,
     light: bool,
-    cfg: &config::SaturationConfig,
-) -> Result<theme::ThemeColors> {
-    let tc = if light {
-        theme::derive_day(pal, avg, cfg)
-    } else {
-        theme::derive_night(pal, cfg)
-    };
+    tc: &theme::ThemeColors,
+) {
     println!("source: {}", source.display());
     println!(
         "mode: {} ({} palette)",
@@ -323,7 +318,6 @@ fn print_palette(
     println!("FG: {}", tc.fg.to_hex());
     println!("ACCENT: {}", tc.accent.to_hex());
     println!("MUTED: {}", tc.muted.to_hex());
-    Ok(tc)
 }
 
 fn cmd_palette(
@@ -333,34 +327,40 @@ fn cmd_palette(
     quadrant_theme: bool,
 ) -> Result<()> {
     let sat_cfg = config::load_saturation();
-    let (pal, actual) = load_resolved(resolved, light, &sat_cfg)?;
+    let (pal, actual, md3_theme) = load_resolved(resolved, light, &sat_cfg)?;
     let wallpaper = match resolved {
         PaletteSource::Extract { wallpaper, .. } => wallpaper.as_deref(),
         PaletteSource::File(_) => None,
     };
     let avg = average_for(actual, wallpaper, &pal)?;
-    if theme_json {
-        let tc = if quadrant_theme {
-            let wp = wallpaper.context(
-                "--quadrant-theme needs --wallpaper (the four quadrants are cut from it)",
-            )?;
-            let eng = match resolved {
-                PaletteSource::Extract { engine, .. } => *engine,
-                PaletteSource::File(_) => anyhow::bail!(
-                    "--quadrant-theme needs an engine (wallust/hellwal), not a palette file"
-                ),
-            };
-            let pals = backends::quadrant_palettes(eng, wp, light, &sat_cfg)?;
-            if light {
-                theme::derive_day_from_quadrants(&pals, avg, &sat_cfg)
-            } else {
-                theme::derive_night_from_quadrants(&pals, &sat_cfg)
-            }
-        } else if light {
-            theme::derive_day(&pal, avg, &sat_cfg)
-        } else {
-            theme::derive_night(&pal, &sat_cfg)
+    // Theme colors: md3 comes straight from the MD3 scheme (bg=surface,
+    // fg=on_surface, accent/muted at [md3] light_tone), not the
+    // wallust/hellwal derivation. --quadrant-theme still goes through
+    // the quadrant derivation, which refuses md3 with a clear message.
+    let tc = if quadrant_theme {
+        let wp = wallpaper.context(
+            "--quadrant-theme needs --wallpaper (the four quadrants are cut from it)",
+        )?;
+        let eng = match resolved {
+            PaletteSource::Extract { engine, .. } => *engine,
+            PaletteSource::File(_) => anyhow::bail!(
+                "--quadrant-theme needs an engine (wallust/hellwal), not a palette file"
+            ),
         };
+        let pals = backends::quadrant_palettes(eng, wp, light, &sat_cfg)?;
+        if light {
+            theme::derive_day_from_quadrants(&pals, avg, &sat_cfg)
+        } else {
+            theme::derive_night_from_quadrants(&pals, &sat_cfg)
+        }
+    } else if let Some(t) = md3_theme {
+        t
+    } else if light {
+        theme::derive_day(&pal, avg, &sat_cfg)
+    } else {
+        theme::derive_night(&pal, &sat_cfg)
+    };
+    if theme_json {
         println!(
             "{{\"bg\":\"{}\",\"fg\":\"{}\",\"accent\":\"{}\",\"muted\":\"{}\"}}",
             tc.bg.to_hex(),
@@ -379,13 +379,13 @@ fn cmd_palette(
         PaletteSource::File(f) => Some(f.as_path()),
     }
     .context("no source path to show")?;
-    let _tc = print_palette(shown, &pal, avg, light, &sat_cfg)?;
+    print_palette(shown, &pal, avg, light, &tc);
     Ok(())
 }
 
 fn cmd_palette_json(resolved: &PaletteSource, light: bool) -> Result<()> {
     let sat_cfg = config::load_saturation();
-    let (pal, _) = load_resolved(resolved, light, &sat_cfg)?;
+    let (pal, _, _) = load_resolved(resolved, light, &sat_cfg)?;
     println!("{}", backends::palette_json(&pal));
     Ok(())
 }
