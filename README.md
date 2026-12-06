@@ -46,6 +46,19 @@ theme-sync.sh.
    computes exactly one palette. md3 is the exception: it runs
    in-process, but its extraction is pure functions with no shared
    mutable state, so the same guarantee holds.
+
+   Per-engine fine tuning (`~/.config/huehub/config.toml`): each engine
+   has an optional `[tune.<engine>]` section (wallust / hellwal / md3 /
+   static) with three optional keys — `saturation` (multiplier, default
+   1.0), `hue` (shift in degrees, default 0), `brightness` (lightness
+   multiplier, default 1.0). The tune runs in HLS space after extraction
+   and covers the palette and the theme colors together (for md3 the
+   scheme theme colors too; for `--quadrant-theme` the four palettes are
+   tuned before the picking rules run; the day derivation's image mean
+   gets the same tune). A missing section or key means "no change";
+   values are clamped and a bad value never stops huehub. The global
+   `[saturation]` boost and `[md3] light_tone` are unchanged and run
+   before the tune.
 2. **Derive** — computes the theme colors (BG/FG/ACCENT/MUTED) with the
    same formulas `theme-sync.sh` uses. There is no Monet/HCT remapping
    step: the derived colors come straight from the palette. For md3,
