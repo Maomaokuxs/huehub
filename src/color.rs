@@ -142,6 +142,26 @@ impl Rgb {
         Rgb::new(ch(h + 1.0 / 3.0), ch(h), ch(h - 1.0 / 3.0))
     }
 
+    /// Per-engine fine tuning in HLS space (`[tune.<engine>]` in
+    /// config.toml): hue shifted by `tune.hue` degrees (wrapped to
+    /// [0, 360)), saturation multiplied by `tune.saturation`, lightness
+    /// multiplied by `tune.brightness` (both results clamped to [0, 1]).
+    /// An identity tune returns the color untouched — an HLS round-trip
+    /// could otherwise drift by 1 LSB, which would break the
+    /// "unconfigured tune is byte-identical" guarantee. Grays stay gray:
+    /// with saturation 0 the hue is meaningless and the multiplier
+    /// leaves it 0.
+    pub fn tune(self, tune: &crate::config::Tune) -> Rgb {
+        if tune.is_identity() {
+            return self;
+        }
+        let (h, l, s) = self.to_hls();
+        let nh = (h + tune.hue / 360.0) % 1.0;
+        let ns = (s * tune.saturation).clamp(0.0, 1.0);
+        let nl = (l * tune.brightness).clamp(0.0, 1.0);
+        Rgb::from_hls(if nh < 0.0 { nh + 1.0 } else { nh }, nl, ns)
+    }
+
     /// Boost a muted color toward a vivid target saturation, keeping hue
     /// and lightness. wallust/hellwal dark palettes come out muted — the
     /// mid-tone accents land around 6-15% saturation, which reads as a
