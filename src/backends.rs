@@ -1,8 +1,13 @@
-//! Pluggable color-extraction backends. Every backend is an external
-//! command (or a plain file, for `static`) and returns the same [`Palette`]
-//! shape: the wallust/hellwal JSON shape (16 colors + background /
-//! foreground / cursor). The extractor only prints the palette; it never
-//! cares where the palette came from.
+//! Pluggable color-extraction backends. Every backend returns the same
+//! [`Palette`] shape: the wallust/hellwal JSON shape (16 colors +
+//! background / foreground / cursor). The extractor only prints the
+//! palette; it never cares where the palette came from.
+//!
+//! Most backends are external commands (or a plain file, for `static`);
+//! `md3` is native Rust (the `mcu-material-color` crate), computed
+//! in-process. Its extraction is pure functions (quantize -> score ->
+//! `CorePalette::of`) with no process-global mutable state, so the
+//! one-palette-per-invocation guarantee below still holds.
 //!
 //! Engine selection: explicit `--engine` > `THEME_ENGINE` env >
 //! huehub config.toml `engine` > `hellwal` (default).
@@ -26,6 +31,7 @@ pub enum Engine {
     Wallust,
     Hellwal,
     Static,
+    Md3,
 }
 
 impl Engine {
@@ -34,6 +40,7 @@ impl Engine {
             Engine::Wallust => "wallust",
             Engine::Hellwal => "hellwal",
             Engine::Static => "static",
+            Engine::Md3 => "md3",
         }
     }
 
@@ -42,10 +49,13 @@ impl Engine {
             "wallust" => Ok(Engine::Wallust),
             "hellwal" => Ok(Engine::Hellwal),
             "static" => Ok(Engine::Static),
+            "md3" => Ok(Engine::Md3),
             "off" => anyhow::bail!(
                 "engine is off (config.toml engine=\"off\" or THEME_ENGINE=off); nothing to do"
             ),
-            other => anyhow::bail!("unknown engine {other:?} (expected wallust, hellwal or static)"),
+            other => anyhow::bail!(
+                "unknown engine {other:?} (expected wallust, hellwal, md3 or static)"
+            ),
         }
     }
 }
@@ -315,6 +325,7 @@ pub fn quadrant_palettes(
                 Engine::Wallust => wallust_palette(&tmp, light)?,
                 Engine::Hellwal => hellwal_palette(&tmp, light)?,
                 Engine::Static => anyhow::bail!("quadrant palettes need wallust or hellwal, not static"),
+                Engine::Md3 => anyhow::bail!("quadrant palettes need wallust or hellwal, not md3"),
             };
             p.boost_saturation(cfg);
             Ok(p)
@@ -407,19 +418,140 @@ fn static_palette(file: &Path) -> Result<Palette> {
     parse_palette_json(&text).context("palette file is invalid")
 }
 
+/// MD3 backend (native, in-process): Google's Material Color Utilities
+/// via the `mcu-material-color` crate (Apache-2.0). The pipeline mirrors
+/// the verified Python prototype (materialyoucolor 3.1.0, 2021 classic):
+/// decode (format sniffed, extensions lie) -> resize to 128x128 ->
+/// Celebi quantize (128 colors) -> score -> seed -> `CorePalette::of`
+/// (classic: primary chroma max(48, seed chroma)) -> the 5 tonal
+/// palettes -> classic roles and the 16 colors by the fixed tone table.
+/// `SchemeTonalSpot` is deliberately NOT used: it hardcodes primary
+/// chroma 36, so its primary comes out paler than the classic one
+/// (#106682 vs #006783 on the current wallpaper).
+///
+/// 16-color mapping, (light, dark) tones — P=a1, S=a2, T=a3, N=n1,
+/// NV=n2, E=error: color0 N0, color1 E(40,80), color2 T(40,80),
+/// color3 P(60,70), color4 P(40,80), color5 S(40,80), color6 T(60,70),
+/// color7 N(95,90), color8 NV(50,60), color9 E(60,90), color10 T(60,90),
+/// color11 P(80,90), color12 P(60,90), color13 S(60,90), color14 T(80,95),
+/// color15 N(100,98); special.background=surface, foreground=on_surface,
+/// cursor=primary.
+///
+/// Returns the palette and the MD3 theme colors (bg=surface,
+/// fg=on_surface, accent/muted = primary/secondary at `[md3]
+/// light_tone` in light mode, tone 80 in dark mode). Both are raw scheme
+/// values: no saturation boost, no contrast guard — the tones ARE the
+/// output.
+pub fn md3_extract(image: &Path, light: bool) -> Result<(Palette, crate::theme::ThemeColors)> {
+    use mcu_material_color::prelude::*;
+    let img = image::ImageReader::open(image)
+        .context("cannot open wallpaper")?
+        .with_guessed_format()
+        .context("cannot guess wallpaper format")?
+        .decode()
+        .context("cannot decode wallpaper")?
+        .to_rgb8();
+    let small = image::imageops::resize(&img, 128, 128, image::imageops::FilterType::CatmullRom);
+    let mut pixels: Vec<u32> = Vec::with_capacity(128 * 128);
+    for p in small.pixels() {
+        pixels.push(0xFF000000 | ((p[0] as u32) << 16) | ((p[1] as u32) << 8) | (p[2] as u32));
+    }
+    let map = QuantizerCelebi::quantize(&pixels, 128);
+    let ranked = Score::score(&map);
+    let seed = *ranked.first().context("no seed color from wallpaper")?;
+    let core = CorePalette::of(seed);
+    let tone = |argb: u32| -> Rgb {
+        Rgb::new(
+            ((argb >> 16) & 0xFF) as u8,
+            ((argb >> 8) & 0xFF) as u8,
+            (argb & 0xFF) as u8,
+        )
+    };
+    let (a1, a2, a3, n1, n2, err) = (
+        core.primary(),
+        core.secondary(),
+        core.tertiary(),
+        core.neutral(),
+        core.neutral_variant(),
+        &core.error,
+    );
+    let colors = if light {
+        [
+            tone(n1.tone(0)),    // color0  N0
+            tone(err.tone(40)),  // color1  E40
+            tone(a3.tone(40)),   // color2  T40
+            tone(a1.tone(60)),   // color3  P60
+            tone(a1.tone(40)),   // color4  P40
+            tone(a2.tone(40)),   // color5  S40
+            tone(a3.tone(60)),   // color6  T60
+            tone(n1.tone(95)),   // color7  N95
+            tone(n2.tone(50)),   // color8  NV50
+            tone(err.tone(60)),  // color9  E60
+            tone(a3.tone(60)),   // color10 T60
+            tone(a1.tone(80)),   // color11 P80
+            tone(a1.tone(60)),   // color12 P60
+            tone(a2.tone(60)),   // color13 S60
+            tone(a3.tone(80)),   // color14 T80
+            tone(n1.tone(100)),  // color15 N100
+        ]
+    } else {
+        [
+            tone(n1.tone(0)),   // color0  N0
+            tone(err.tone(80)), // color1  E80
+            tone(a3.tone(80)),  // color2  T80
+            tone(a1.tone(70)),  // color3  P70
+            tone(a1.tone(80)),  // color4  P80
+            tone(a2.tone(80)),  // color5  S80
+            tone(a3.tone(70)),  // color6  T70
+            tone(n1.tone(90)),  // color7  N90
+            tone(n2.tone(60)),  // color8  NV60
+            tone(err.tone(90)), // color9  E90
+            tone(a3.tone(90)),  // color10 T90
+            tone(a1.tone(90)),  // color11 P90
+            tone(a1.tone(90)),  // color12 P90
+            tone(a2.tone(90)),  // color13 S90
+            tone(a3.tone(95)),  // color14 T95
+            tone(n1.tone(98)),  // color15 N98
+        ]
+    };
+    let surface = if light { tone(n1.tone(99)) } else { tone(n1.tone(10)) };
+    let on_surface = if light { tone(n1.tone(10)) } else { tone(n1.tone(90)) };
+    let primary = if light { tone(a1.tone(40)) } else { tone(a1.tone(80)) };
+    let light_tone = crate::config::load_md3_light_tone();
+    let accent = if light { tone(a1.tone(light_tone)) } else { tone(a1.tone(80)) };
+    let muted = if light { tone(a2.tone(light_tone)) } else { tone(a2.tone(80)) };
+    Ok((
+        Palette {
+            background: surface,
+            foreground: on_surface,
+            cursor: primary,
+            colors,
+        },
+        crate::theme::ThemeColors {
+            bg: surface,
+            fg: on_surface,
+            accent,
+            muted,
+        },
+    ))
+}
+
 /// Load one palette through the selected engine, falling back to wallust
 /// and then hellwal when the selected engine fails (same direction as
 /// theme-sync.sh). Engines that cannot run with the given inputs are
-/// skipped. Returns the palette and the engine that actually produced it
+/// skipped. Returns the palette, the engine that actually produced it
 /// (matters for the day derivation: only a real wallpaper has a mean
-/// color). If none works, the first error is returned.
+/// color), and — for md3 only — the theme colors straight from the MD3
+/// scheme (`None` for the other engines, whose theme colors come from
+/// the wallust/hellwal derivation). If none works, the first error is
+/// returned.
 pub fn load_palette(
     engine: Engine,
     image: Option<&Path>,
     palette_file: Option<&Path>,
     light: bool,
     cfg: &crate::config::SaturationConfig,
-) -> Result<(Palette, Engine)> {
+) -> Result<(Palette, Engine, Option<crate::theme::ThemeColors>)> {
     let mut chain = vec![engine];
     if engine != Engine::Wallust {
         chain.push(Engine::Wallust);
@@ -429,22 +561,26 @@ pub fn load_palette(
     }
     let mut first_err: Option<anyhow::Error> = None;
     for cand in chain {
-        let attempt = match cand {
+        let attempt: Result<(Palette, Option<crate::theme::ThemeColors>)> = match cand {
             Engine::Static => match palette_file {
-                Some(f) => static_palette(f),
+                Some(f) => static_palette(f).map(|p| (p, None)),
                 None => continue,
             },
             Engine::Wallust => match image {
-                Some(img) => wallust_palette(img, light),
+                Some(img) => wallust_palette(img, light).map(|p| (p, None)),
                 None => continue,
             },
             Engine::Hellwal => match image {
-                Some(img) => hellwal_palette(img, light),
+                Some(img) => hellwal_palette(img, light).map(|p| (p, None)),
+                None => continue,
+            },
+            Engine::Md3 => match image {
+                Some(img) => md3_extract(img, light).map(|(p, t)| (p, Some(t))),
                 None => continue,
             },
         };
         match attempt {
-            Ok(mut p) => {
+            Ok((mut p, md3_theme)) => {
                 if cand != engine {
                     eprintln!(
                         "huehub: {} failed, fell back to {}",
@@ -452,10 +588,13 @@ pub fn load_palette(
                         cand.name()
                     );
                 }
-                if cand != Engine::Static {
+                // MD3 is a deterministic scheme (like a hand-drawn static
+                // palette): its tones are the output, not a fuzzy guess to
+                // be boosted. Static is likewise used verbatim.
+                if cand != Engine::Static && cand != Engine::Md3 {
                     p.boost_saturation(cfg);
                 }
-                return Ok((p, cand));
+                return Ok((p, cand, md3_theme));
             }
             Err(e) => {
                 if first_err.is_none() {
