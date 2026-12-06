@@ -242,7 +242,12 @@ fn load_resolved(
         PaletteSource::File(f) => {
             let text = std::fs::read_to_string(f)
                 .with_context(|| format!("cannot read palette file {}", f.display()))?;
-            Ok((backends::parse_palette_json(&text)?, Engine::Static, None))
+            // A selected/default palette is the static engine's output,
+            // so [tune.static] applies to it exactly like a --palette
+            // file through load_palette. Unconfigured: identity, verbatim.
+            let mut pal = backends::parse_palette_json(&text)?;
+            pal.tune(&config::load_tune(Engine::Static));
+            Ok((pal, Engine::Static, None))
         }
         PaletteSource::Extract {
             engine,
@@ -333,6 +338,11 @@ fn cmd_palette(
         PaletteSource::File(_) => None,
     };
     let avg = average_for(actual, wallpaper, &pal)?;
+    // The day derivation's bg/fg come from the image mean, not the
+    // palette — the mean gets the same tune, or a tuned light theme
+    // would be half-tuned (accent shifted, bg/fg still at the old hue).
+    // Unconfigured: identity, the mean is untouched.
+    let avg = avg.tune(&config::load_tune(actual));
     // Theme colors: md3 comes straight from the MD3 scheme (bg=surface,
     // fg=on_surface, accent/muted at [md3] light_tone), not the
     // wallust/hellwal derivation. --quadrant-theme is the exception: it
