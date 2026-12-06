@@ -26,7 +26,9 @@ theme-sync.sh.
      verbatim (no saturation boost); the theme colors come straight
      from the scheme (bg=surface, fg=on_surface, accent/muted =
      primary/secondary at `[md3] light_tone`, default 40; dark stays
-     tone 80). `--quadrant-theme` does not support md3.
+     tone 80). Quadrants run md3 per quadrant too (each quadrant gets
+     its own seed and 16 colors); `--quadrant-theme` picks theme colors
+     from the four MD3 palettes with the same rules as wallust/hellwal.
    - **static**: a hand-designed palette JSON file in the same shape.
      This is the "default scheme" input: the palette is used verbatim,
      no wallpaper involved; the day derivation uses the palette's
@@ -48,7 +50,9 @@ theme-sync.sh.
    same formulas `theme-sync.sh` uses. There is no Monet/HCT remapping
    step: the derived colors come straight from the palette. For md3,
    the theme colors come straight from the MD3 scheme (see above), not
-   from the palette derivation.
+   from the palette derivation — except with `--quadrant-theme`, which
+   uses the quadrant derivation for every engine (the picking rules
+   run on the same 16-color shape md3 produces).
 
    Palette selection contract (quickshell color center): with no
    explicit `--wallpaper` / `--palette` / `--engine`, huehub reads the
