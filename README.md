@@ -7,10 +7,10 @@ theme-sync.sh.
 
 ## What it does
 
-1. **Extract** — pluggable backends, all external commands, each
-   returning the same palette shape (16 colors + background /
-   foreground / cursor, the wallust/hellwal JSON shape):
-   - **wallust** (default): `wallust run -q -s -b resized -c salience
+1. **Extract** — pluggable backends, each returning the same palette
+   shape (16 colors + background / foreground / cursor, the
+   wallust/hellwal JSON shape). All but md3 are external commands:
+   - **wallust**: `wallust run -q -s -b resized -c salience
      -p light16|dark16 -k -w <image>`, JSON via the user's own
      `~/.config/wallust/wallust.toml` template
      (`~/.cache/by-mgr/wallust-palette.json`).
@@ -19,24 +19,36 @@ theme-sync.sh.
      with theme-sync.sh's thumbnail (`~/.cache/by-mgr/work-small.png`,
      only when its id file proves it is the same image) and then with
      an ffmpeg conversion of the original.
+   - **md3**: native Material Design 3, in-process
+     (`mcu-material-color`, Apache-2.0): decode (format sniffed) ->
+     128x128 -> Celebi quantize -> score -> seed -> `CorePalette::of`
+     (2021 classic) -> 16 colors + theme colors. The palette is used
+     verbatim (no saturation boost); the theme colors come straight
+     from the scheme (bg=surface, fg=on_surface, accent/muted =
+     primary/secondary at `[md3] light_tone`, default 40; dark stays
+     tone 80). `--quadrant-theme` does not support md3.
    - **static**: a hand-designed palette JSON file in the same shape.
      This is the "default scheme" input: the palette is used verbatim,
      no wallpaper involved; the day derivation uses the palette's
      background as its anchor color.
 
    Engine selection: `--engine` > `THEME_ENGINE` env >
-   `~/.config/by-mgr/theme-engine` > `wallust`. If the selected engine
-   fails, the next one in the chain is tried (wallust, then hellwal);
-   if none works, the command fails with a clear message instead of
-   printing a stale palette.
+   `~/.config/huehub/config.toml` `engine` > `hellwal` (default). If the
+   selected engine fails, the next one in the chain is tried (wallust,
+   then hellwal); if none works, the command fails with a clear message
+   instead of printing a stale palette.
 
    Each backend runs as its own process, so the wallust CAM16-view bug
-   (a process-global `OnceLock` that made the second `gen_colors` call
-   in one process silently wrong) cannot happen here: one CLI
-   invocation computes exactly one palette.
+   (a process-global `OnceLock` that made the second `gen_colors` call in
+   one process silently wrong) cannot happen here: one CLI invocation
+   computes exactly one palette. md3 is the exception: it runs
+   in-process, but its extraction is pure functions with no shared
+   mutable state, so the same guarantee holds.
 2. **Derive** — computes the theme colors (BG/FG/ACCENT/MUTED) with the
    same formulas `theme-sync.sh` uses. There is no Monet/HCT remapping
-   step: the derived colors come straight from the palette.
+   step: the derived colors come straight from the palette. For md3,
+   the theme colors come straight from the MD3 scheme (see above), not
+   from the palette derivation.
 
    Palette selection contract (quickshell color center): with no
    explicit `--wallpaper` / `--palette` / `--engine`, huehub reads the
