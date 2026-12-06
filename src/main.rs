@@ -63,7 +63,7 @@ enum Command {
         /// Wallpaper image to sample
         #[arg(long)]
         wallpaper: PathBuf,
-        /// Extractor engine: wallust | hellwal.
+        /// Extractor engine: wallust | hellwal | md3.
         /// Overrides THEME_ENGINE and config.toml `engine`.
         #[arg(long)]
         engine: Option<String>,
@@ -335,8 +335,11 @@ fn cmd_palette(
     let avg = average_for(actual, wallpaper, &pal)?;
     // Theme colors: md3 comes straight from the MD3 scheme (bg=surface,
     // fg=on_surface, accent/muted at [md3] light_tone), not the
-    // wallust/hellwal derivation. --quadrant-theme still goes through
-    // the quadrant derivation, which refuses md3 with a clear message.
+    // wallust/hellwal derivation. --quadrant-theme is the exception: it
+    // goes through the quadrant derivation for every engine — the picking
+    // rules run on the same 16-color shape md3 produces, so an md3
+    // quadrant theme picks across the four MD3 palettes instead of
+    // using the scheme directly.
     let tc = if quadrant_theme {
         let wp = wallpaper.context(
             "--quadrant-theme needs --wallpaper (the four quadrants are cut from it)",
@@ -344,7 +347,7 @@ fn cmd_palette(
         let eng = match resolved {
             PaletteSource::Extract { engine, .. } => *engine,
             PaletteSource::File(_) => anyhow::bail!(
-                "--quadrant-theme needs an engine (wallust/hellwal), not a palette file"
+                "--quadrant-theme needs an engine (wallust/hellwal/md3), not a palette file"
             ),
         };
         let pals = backends::quadrant_palettes(eng, wp, light, &sat_cfg)?;
