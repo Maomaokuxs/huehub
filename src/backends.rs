@@ -71,7 +71,7 @@ pub fn resolve_engine(flag: Option<&str>) -> Result<Engine> {
             return Engine::parse(&env);
         }
     }
-    if let Some(engine) = crate::config::load_engine() {
+    if let Some(engine) = crate::config::load_engine()? {
         return Ok(engine);
     }
     Ok(Engine::Hellwal)

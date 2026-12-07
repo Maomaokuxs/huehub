@@ -220,19 +220,22 @@ pub fn load_tune(engine: crate::backends::Engine) -> Tune {
 }
 
 /// Default engine from ~/.config/huehub/config.toml (`engine = "hellwal"`).
-/// Returns None when the file/key is missing or the value is unknown,
-/// so the caller falls back to the next default.
-pub fn load_engine() -> Option<crate::backends::Engine> {
+/// Returns Ok(None) when the file/key is missing, so the caller falls back
+/// to the next default; a present but invalid value ("off" or unknown)
+/// is an error, matching `--engine` / `THEME_ENGINE` behaviour.
+pub fn load_engine() -> anyhow::Result<Option<crate::backends::Engine>> {
     let Some(home) = dirs::home_dir() else {
-        return None;
+        return Ok(None);
     };
     let path: PathBuf = home.join(".config/huehub/config.toml");
     let Ok(text) = std::fs::read_to_string(&path) else {
-        return None;
+        return Ok(None);
     };
     let Ok(file) = toml::from_str::<FileConfig>(&text) else {
-        return None;
+        return Ok(None);
     };
-    let raw = file.engine?;
-    crate::backends::Engine::parse(&raw).ok()
+    let Some(raw) = file.engine else {
+        return Ok(None);
+    };
+    Ok(Some(crate::backends::Engine::parse(&raw)?))
 }
