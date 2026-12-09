@@ -1,0 +1,60 @@
+name: Build RPM
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to attach the RPM to (e.g. v0.1.0). Leave empty to only build and upload as artifact.'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: fedora:45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: dnf install -y rpm-build rpmdevtools cargo rust git
+      - name: Build RPM
+        run: |
+          set -e
+          rpmdev-setuptree
+          VERSION=$(grep -m1 '^Version:' huehub.spec | awk '{print $2}')
+          echo "version=$VERSION"
+          tar --exclude=.git --exclude=target --transform "s,^\./,huehub-${VERSION}/," -czf "$HOME/rpmbuild/SOURCES/huehub-${VERSION}.tar.gz" .
+          cp huehub.spec "$HOME/rpmbuild/SPECS/"
+          rpmbuild -ba "$HOME/rpmbuild/SPECS/huehub.spec"
+          mkdir -p "$GITHUB_WORKSPACE/rpms"
+          cp "$HOME/rpmbuild/RPMS/x86_64/"*.rpm "$GITHUB_WORKSPACE/rpms/"
+          cp "$HOME/rpmbuild/SRPMS/"*.rpm "$GITHUB_WORKSPACE/rpms/" || true
+          ls -la "$GITHUB_WORKSPACE/rpms/"
+      - name: Upload RPM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: huehub-rpm
+          path: rpms/*.rpm
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: huehub-rpm
+          path: rpms
+      - name: Upload to release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: huehub ${{ inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          files: rpms/*.rpm
